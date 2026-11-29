@@ -18,6 +18,12 @@ object JourneyStore {
     private fun prefs(context: Context, owner: String) =
         context.getSharedPreferences("journeys_v1_$owner", Context.MODE_PRIVATE)
 
+    @Synchronized
+    fun clear(c: Context, owner: String) {
+        prefs(c, owner).edit().clear().apply()
+        revision.value += 1
+    }
+
     fun route(activity: Activity, settings: LabSettings, cached: CachedActivityRoute?): String {
         val lat = cached?.originLat ?: settings.homeLatitude ?: return ""
         val lon = cached?.originLng ?: settings.homeLongitude ?: return ""

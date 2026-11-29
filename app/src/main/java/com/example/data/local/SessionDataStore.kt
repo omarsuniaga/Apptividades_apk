@@ -99,6 +99,8 @@ class SessionDataStore(
         val GROQ_ANONYMIZE_CLIENTS = booleanPreferencesKey("groq_anonymize_clients")
     }
 
+    suspend fun currentUserId(): String? = context.apptividadesDataStore.data.first()[Keys.USER_ID]
+
     override suspend fun loadSession(): AuthSession? {
         val prefs = context.apptividadesDataStore.data.first()
         val userId = prefs[Keys.USER_ID] ?: return null

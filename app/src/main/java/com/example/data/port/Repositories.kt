@@ -272,6 +272,7 @@ interface WidgetSyncPort {
         venueDisplay: (String) -> String,
         supplierDisplay: (String) -> String,
     )
+    fun clearJourneyHistory(owner: String)
     fun clearNextGigWidget()
 }
 

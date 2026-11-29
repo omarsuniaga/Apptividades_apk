@@ -40,7 +40,7 @@ object DepartureNotificationDispatcher {
         triggerEpochMillis: Long,
     ): Boolean {
         val appContext = context.applicationContext
-        val owner = SessionDataStore(appContext).loadSession()?.userId
+        val owner = SessionDataStore(appContext).currentUserId()
         if (owner != null && com.example.journey.JourneyStore.read(appContext, owner, activityId).let { it.start > 0 || it.end > 0 }) return false
         val key = dedupKey(activityId, alarmType, triggerEpochMillis)
         val isNew = SessionDataStore(appContext).markNotificationDeliveredIfNew(key)
@@ -82,7 +82,7 @@ object DepartureNotificationDispatcher {
     ): Boolean {
         val appContext = context.applicationContext
         val dataStore = SessionDataStore(appContext)
-        val owner = dataStore.loadSession()?.userId
+        val owner = dataStore.currentUserId()
         if (owner != null && com.example.journey.JourneyStore.read(appContext, owner, stored.activityId).end > 0) return false
         val depPrefs = dataStore.loadDeparturePrefs()
         if (!depPrefs.contingencyEnabled) return false

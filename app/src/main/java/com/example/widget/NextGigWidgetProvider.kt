@@ -275,7 +275,7 @@ class NextGigWidgetProvider : AppWidgetProvider() {
                 }
                 val tick = PendingIntent.getBroadcast(context, 0,
                     Intent(context, TripWidgetReceiver::class.java).setAction("refresh"), PendingIntent.FLAG_IMMUTABLE)
-                context.getSystemService(AlarmManager::class.java).set(AlarmManager.RTC,
+                context.getSystemService(AlarmManager::class.java)?.set(AlarmManager.RTC,
                     System.currentTimeMillis() + 60000L, tick)
             }
             manager.updateAppWidget(widgetId, views)

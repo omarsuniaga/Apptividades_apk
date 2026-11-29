@@ -144,6 +144,8 @@ class AppContainer(context: Context) {
             NextGigWidgetStore.saveAndRefresh(appContext, snapshot)
         }
 
+        override fun clearJourneyHistory(owner: String) = com.example.journey.JourneyStore.clear(appContext, owner)
+
         override fun clearNextGigWidget() {
             com.example.journey.WidgetAgenda.clear(appContext)
             appContext.stopService(android.content.Intent(appContext, com.example.journey.TripLocationService::class.java))

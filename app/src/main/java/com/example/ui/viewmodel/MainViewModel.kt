@@ -702,6 +702,7 @@ class MainViewModel(
             }
             runCatching { departureAlarmPort.cancelAllScheduledAlarms() }
             runCatching { offlineCachePort?.clearForOwner(ownerId) }
+            runCatching { widgetSyncPort?.clearJourneyHistory(ownerId) }
             runCatching { activityFinancePort?.clearAll() }
             runCatching { brandProfilePort?.clearBrandProfile() }
             runCatching { groqAiPort?.clearApiKey() }

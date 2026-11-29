@@ -469,7 +469,7 @@ class DepartureAlarmScheduler(
         } else {
             null
         }
-        val learnedMinutes = sessionDataStore.loadSession()?.userId?.let { owner ->
+        val learnedMinutes = sessionDataStore.currentUserId()?.let { owner ->
             if (entry.journeyDestination.isBlank()) null else com.example.journey.JourneyStore.mean(context, owner,
                 com.example.journey.JourneyStore.route(origin.latitude, origin.longitude, entry.journeyDestination))
         }
