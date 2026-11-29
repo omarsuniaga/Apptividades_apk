@@ -47,6 +47,9 @@ data class FeaturedLiveActivity(
  * Pure domain evaluator that determines the artist's live phase along an [EventTimeline]
  * and selects the single most relevant activity for the "En vivo hoy" card on Inicio.
  */
+data class JourneyReading(val start: Long = 0, val end: Long = 0, val progress: Double = -1.0,
+                          val fix: Long = 0, val near: Boolean = false)
+
 object LiveStageCalculator {
 
     private const val RECENTLY_COMPLETED_WINDOW_MINUTES = 45L
@@ -55,8 +58,24 @@ object LiveStageCalculator {
     fun evaluate(
         now: LocalDateTime,
         timeline: EventTimeline,
+        trip: JourneyReading = JourneyReading(),
     ): LiveStageSnapshot {
+        val started = trip.start > 0 && trip.end == 0L
+        val arrived = trip.end > 0
+        val epoch = now.atZone(com.example.domain.model.SANTO_DOMINGO_ZONE).toInstant().toEpochMilli()
+        val travel = timeline.config.travelMinutes ?: 0
+        val departure = java.time.Instant.ofEpochMilli(trip.start)
+            .atZone(com.example.domain.model.SANTO_DOMINGO_ZONE).toLocalDateTime()
+        val freshFix = trip.progress >= 0 && epoch - trip.fix in 0..120000L
+        val predictedArrival = if (freshFix && trip.progress >= 0.1) {
+            val measuredMillis = (trip.fix - trip.start).coerceAtLeast(0)
+            val remainingMillis = (measuredMillis * (1 - trip.progress) / trip.progress).toLong()
+            java.time.Instant.ofEpochMilli(trip.fix + remainingMillis)
+                .atZone(com.example.domain.model.SANTO_DOMINGO_ZONE).toLocalDateTime()
+        } else departure.plusMinutes(travel.toLong())
         val phase = when {
+            started -> LiveStagePhase.IN_TRANSIT
+            arrived && now < timeline.eventStartAt -> LiveStagePhase.ON_SITE_SETUP
             now.isBefore(timeline.prepareStartAt) -> LiveStagePhase.UPCOMING_TODAY
             now.isBefore(timeline.leaveAt) -> LiveStagePhase.PREPARING
             timeline.leaveAt.isBefore(timeline.arriveAtVenueAt) && now.isBefore(timeline.arriveAtVenueAt) ->
@@ -70,7 +89,7 @@ object LiveStageCalculator {
         val (milestoneKind, milestoneAt) = when (phase) {
             LiveStagePhase.UPCOMING_TODAY -> LiveMilestoneKind.PREPARE to timeline.prepareStartAt
             LiveStagePhase.PREPARING -> LiveMilestoneKind.LEAVE to timeline.leaveAt
-            LiveStagePhase.IN_TRANSIT -> LiveMilestoneKind.ARRIVE to timeline.arriveAtVenueAt
+            LiveStagePhase.IN_TRANSIT -> LiveMilestoneKind.ARRIVE to if (started) predictedArrival else timeline.arriveAtVenueAt
             LiveStagePhase.ON_SITE_SETUP -> LiveMilestoneKind.EVENT_START to timeline.eventStartAt
             LiveStagePhase.ON_STAGE -> LiveMilestoneKind.EVENT_END to timeline.eventEndAt
             LiveStagePhase.WRAPPING_UP -> LiveMilestoneKind.FREE to timeline.freeAt
@@ -85,6 +104,16 @@ object LiveStageCalculator {
 
         val totalSeconds = Duration.between(timeline.prepareStartAt, timeline.freeAt).seconds
         val progress = when {
+            started -> {
+                val estimate = (epoch - trip.start).toDouble() / (travel.coerceAtLeast(1) * 60000L)
+                val fraction = if (freshFix) trip.progress else if (travel > 0) estimate else 0.0
+                0.25f + 0.25f * fraction.coerceIn(0.0, 0.99).toFloat()
+            }
+            arrived && phase == LiveStagePhase.ON_SITE_SETUP -> 0.5f
+            arrived && phase == LiveStagePhase.ON_STAGE -> {
+                val duration = Duration.between(timeline.eventStartAt, timeline.eventEndAt).seconds.coerceAtLeast(1)
+                0.75f + 0.24f * (Duration.between(timeline.eventStartAt, now).seconds.toFloat() / duration)
+            }
             now.isBefore(timeline.prepareStartAt) -> 0f
             !now.isBefore(timeline.freeAt) -> 1f
             totalSeconds <= 0L -> 1f
@@ -125,6 +154,8 @@ object LiveStageCalculator {
         settings: LabSettings,
         routes: Map<String, CachedActivityRoute> = emptyMap(),
         timings: Map<String, ActivityTimelineOverride> = emptyMap(),
+        reading: (Activity) -> JourneyReading = { JourneyReading() },
+        learnedMinutes: (Activity) -> Int? = { null },
     ): FeaturedLiveActivity? {
         val candidates = activities
             .asSequence()
@@ -132,23 +163,25 @@ object LiveStageCalculator {
             .sortedBy { it.eventTime }
             .map { act ->
                 val route = routes[act.id]
+                val learned = learnedMinutes(act)
                 val timeline = EventTimelineCalculator.calculate(
                     eventDate = act.eventDate,
                     eventTime = act.eventTime!!,
                     settings = settings,
-                    routeTravelMinutes = route?.effectiveDriveMinutes,
+                    routeTravelMinutes = learned ?: route?.effectiveDriveMinutes,
                     routeDistanceKm = route?.distanceKm,
-                    override = route.timingOverride(timings[act.id]),
+                    override = route.timingOverride(timings[act.id]).withLearnedDrive(learned, timings[act.id]),
                 )
                 FeaturedLiveActivity(
                     activity = act,
-                    snapshot = evaluate(now, timeline),
+                    snapshot = evaluate(now, timeline, reading(act)),
                 )
             }
             .toList()
 
         if (candidates.isEmpty()) return null
 
+        candidates.firstOrNull { reading(it.activity).let { trip -> trip.start > 0 && trip.end == 0L } }?.let { return it }
         val inProgress = candidates.firstOrNull { item ->
             item.snapshot.phase != LiveStagePhase.UPCOMING_TODAY &&
                 item.snapshot.phase != LiveStagePhase.COMPLETED

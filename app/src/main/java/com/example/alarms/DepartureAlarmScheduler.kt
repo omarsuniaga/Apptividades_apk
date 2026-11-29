@@ -2,6 +2,7 @@ package com.example.alarms
 
 import com.example.domain.rules.withTracked
 import com.example.domain.rules.timingOverride
+import com.example.domain.rules.withLearnedDrive
 import com.example.domain.rules.effectiveDriveMinutes
 import com.example.domain.rules.TrackedRoutes
 import com.example.domain.rules.TrackedRoute
@@ -190,7 +191,7 @@ class DepartureAlarmScheduler(
                 forceRefresh = forceRecalculateRoutes,
                 trackedRoutes = trackedRoutes,
             )
-            val override = resolvedRoute.timingOverride(timingOverrides[act.id])
+            val plannedTiming = resolvedRoute.timingOverride(timingOverrides[act.id])
             // Offline estimates are saved too, so screens never show an outdated origin.
             // They are not reused: the next sync asks for an online one again.
             if (resolvedRoute != null && cachedRoutes[act.id] != resolvedRoute) {
@@ -198,15 +199,18 @@ class DepartureAlarmScheduler(
                 routesChanged = true
             }
 
+            val learnedMinutes = com.example.journey.JourneyStore.mean(context, act.ownerId,
+                com.example.journey.JourneyStore.route(act, settings, resolvedRoute))
             val routeTravelMinutes: Int? = resolvedRoute?.effectiveDriveMinutes
-            val isOsrmEstimated = resolvedRoute?.fromOsrm == true
+            val isOsrmEstimated = learnedMinutes == null && resolvedRoute?.fromOsrm == true
+            val override = plannedTiming.withLearnedDrive(learnedMinutes, timingOverrides[act.id])
             val distanceKm = resolvedRoute?.distanceKm
             val isChained = resolvedRoute?.originKind == RouteOriginKind.PREVIOUS_EVENT
 
             val schedule = DepartureTimeCalculator.calculateFromTimeline(
                 eventDate = act.eventDate,
                 eventTime = eventTime,
-                travelMinutes = routeTravelMinutes,
+                travelMinutes = learnedMinutes ?: routeTravelMinutes,
                 settings = settings,
                 override = override,
             )
@@ -242,6 +246,7 @@ class DepartureAlarmScheduler(
 
             var armedNow = previous?.alarmsScheduled == true && within24h
             val baseEntry = ScheduledDeparture(
+                journeyDestination = com.example.journey.JourneyStore.destination(act),
                 activityId = act.id,
                 venueName = act.venueName,
                 supplierName = act.supplierName,
@@ -265,7 +270,7 @@ class DepartureAlarmScheduler(
                 originLongitude = resolvedRoute?.originLng,
                 shortfallMinutes = resolvedRoute?.shortfallMinutes ?: 0,
                 unpinnedPreviousVenueName = resolvedRoute?.unpinnedPreviousVenueName,
-                isTrackedDrive = resolvedRoute?.trackedDriveMinutes != null,
+                isTrackedDrive = learnedMinutes == null && resolvedRoute?.trackedDriveMinutes != null,
                 latestLeaveAtEpochMillis = latestLeaveMillis(resolvedRoute, leaveAtMillis, override, settings),
             )
 
@@ -485,15 +490,19 @@ class DepartureAlarmScheduler(
         val savedRoute = resolvedRoute?.withTracked(
             TrackedRoutes.find(sessionDataStore.loadTrackedRoutes(), entry.venueName)
         )
-        val override = savedRoute.timingOverride(dayOverride)
+        val learnedMinutes = sessionDataStore.currentUserId()?.let { owner ->
+            if (entry.journeyDestination.isBlank()) null else com.example.journey.JourneyStore.mean(context, owner,
+                com.example.journey.JourneyStore.route(origin.latitude, origin.longitude, entry.journeyDestination))
+        }
+        val override = savedRoute.timingOverride(dayOverride).withLearnedDrive(learnedMinutes, dayOverride)
         val routeTravelMinutes: Int? = savedRoute?.effectiveDriveMinutes
-        val isOsrm = resolvedRoute?.fromOsrm == true
+        val isOsrm = learnedMinutes == null && resolvedRoute?.fromOsrm == true
         val distanceKm = resolvedRoute?.distanceKm ?: entry.distanceKm
 
         val schedule = DepartureTimeCalculator.calculateFromTimeline(
             eventDate = entry.eventDate,
             eventTime = entry.eventTime,
-            travelMinutes = routeTravelMinutes,
+            travelMinutes = learnedMinutes ?: routeTravelMinutes,
             settings = settings,
             override = override,
         )
@@ -516,7 +525,7 @@ class DepartureAlarmScheduler(
             leaveAtEpochMillis = newLeaveMillis,
             estimatedArrivalTime = schedule.estimatedArrivalAt.toLocalTime(),
             isOsrmEstimated = isOsrm,
-            isTrackedDrive = savedRoute?.trackedDriveMinutes != null,
+            isTrackedDrive = learnedMinutes == null && savedRoute?.trackedDriveMinutes != null,
             latestLeaveAtEpochMillis = latestLeaveMillis(savedRoute, newLeaveMillis, override, settings),
             contingencyAtEpochMillis = contingencyAtMillis,
             contingencyFinalAtEpochMillis = contingencyFinalAtMillis,

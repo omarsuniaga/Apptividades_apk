@@ -186,6 +186,7 @@ data class ScheduledDeparture(
     val isTrackedDrive: Boolean = false,
     /** Set with a tracked route: leaving after this means arriving late even if all goes well. */
     val latestLeaveAtEpochMillis: Long? = null,
+    val journeyDestination: String = "",
 ) {
     /** The artist leaves for this event straight from the previous one. */
     val isChained: Boolean get() = originKind == RouteOriginKind.PREVIOUS_EVENT

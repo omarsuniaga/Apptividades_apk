@@ -111,6 +111,8 @@ class SessionDataStore(
         val GROQ_ANONYMIZE_CLIENTS = booleanPreferencesKey("groq_anonymize_clients")
     }
 
+    suspend fun currentUserId(): String? = context.apptividadesDataStore.data.first()[Keys.USER_ID]
+
     override suspend fun loadSession(): AuthSession? {
         val prefs = context.apptividadesDataStore.data.first()
         val userId = prefs[Keys.USER_ID] ?: return null
@@ -442,6 +444,7 @@ class SessionDataStore(
                     put("leaveAtEpochMillis", item.leaveAtEpochMillis)
                     put("estimatedArrivalTime", item.estimatedArrivalTime.toString())
                     put("isOsrmEstimated", item.isOsrmEstimated)
+                    put("journeyDestination", item.journeyDestination)
                     put("alarmsScheduled", item.alarmsScheduled)
                     item.supplierName?.let { put("supplierName", it) }
                     item.description?.let { put("description", it) }
@@ -661,6 +664,7 @@ class SessionDataStore(
                     prepareAtEpochMillis = obj.getLong("prepareAtEpochMillis"),
                     leaveAtEpochMillis = obj.getLong("leaveAtEpochMillis"),
                     estimatedArrivalTime = LocalTime.parse(obj.getString("estimatedArrivalTime")),
+                    journeyDestination = obj.optString("journeyDestination", ""),
                     isOsrmEstimated = obj.optBoolean("isOsrmEstimated", false),
                     alarmsScheduled = obj.optBoolean("alarmsScheduled", false),
                     supplierName = supplierName,

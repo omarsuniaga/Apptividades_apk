@@ -323,6 +323,14 @@ class MainViewModel(
 
     init {
         viewModelScope.launch {
+            com.example.journey.JourneyStore.completed.collect { completion ->
+                if (completion != null && completion.first == currentOwnerId()) {
+                    val state = _dataState.value
+                    if (state.activities.isNotEmpty()) syncDeparturesInternal(state.activities, state.settings, false)
+                }
+            }
+        }
+        viewModelScope.launch {
             authRepository.restoreSession()
         }
         viewModelScope.launch {
@@ -336,11 +344,13 @@ class MainViewModel(
         viewModelScope.launch {
             departureAlarmPort.observeActivityRoutes().collect { routes ->
                 _dataState.update { it.copy(activityRoutes = routes) }
+                if (currentOwnerId() != null) pushWidgetUpdate()
             }
         }
         viewModelScope.launch {
             departureAlarmPort.observeActivityTimings().collect { timings ->
                 _dataState.update { it.copy(activityTimings = timings) }
+                if (currentOwnerId() != null) pushWidgetUpdate()
             }
         }
         viewModelScope.launch {
@@ -731,6 +741,7 @@ class MainViewModel(
             }
             runCatching { departureAlarmPort.cancelAllScheduledAlarms() }
             runCatching { offlineCachePort?.clearForOwner(ownerId) }
+            runCatching { widgetSyncPort?.clearJourneyHistory(ownerId) }
             runCatching { activityFinancePort?.clearAll() }
             runCatching { brandProfilePort?.clearBrandProfile() }
             runCatching { groqAiPort?.clearApiKey() }
@@ -749,6 +760,7 @@ class MainViewModel(
         val state = _dataState.value
         runCatching {
             widgetSyncPort?.updateNextGigWidget(
+                settings = state.settings, routes = state.activityRoutes, timings = state.activityTimings,
                 activities = state.activities,
                 departures = state.scheduledDepartures,
                 today = state.today,

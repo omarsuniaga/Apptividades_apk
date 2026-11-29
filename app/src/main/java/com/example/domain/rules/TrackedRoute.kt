@@ -103,6 +103,17 @@ fun CachedActivityRoute?.timingOverride(day: ActivityTimelineOverride?): Activit
     )
 }
 
+/**
+ * A mean learned from completed trips replaces any estimated or saved drive time.
+ * Only what was adjusted for that day wins over it.
+ */
+fun ActivityTimelineOverride?.withLearnedDrive(
+    learnedMinutes: Int?,
+    day: ActivityTimelineOverride?,
+): ActivityTimelineOverride? =
+    if (learnedMinutes == null || day?.travelMinutes != null) this
+    else this?.copy(travelMinutes = learnedMinutes)
+
 /** The last moment to leave when everything goes well: the departure without the margin. */
 val EventTimeline.latestLeaveAt: LocalDateTime
     get() = leaveAt.plusMinutes(config.travelBufferMinutes.toLong())

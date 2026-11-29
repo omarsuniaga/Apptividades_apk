@@ -353,6 +353,14 @@ object NotificationHelper {
         }
     }
 
+    /** Removes the prepare, leave, late and contingency notices of one activity. */
+    fun cancelTripNotifications(context: Context, activityId: String) {
+        runCatching {
+            val manager = NotificationManagerCompat.from(context)
+            (1..4).forEach { manager.cancel(notificationId(activityId, it)) }
+        }
+    }
+
     fun postDailySummaryNotification(
         context: Context,
         summaryLines: String,
