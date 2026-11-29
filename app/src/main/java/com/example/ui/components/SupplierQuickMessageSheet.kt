@@ -82,6 +82,24 @@ fun SupplierQuickMessageSheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    var confirmArrival by androidx.compose.runtime.saveable.rememberSaveable(activity.id) { mutableStateOf(false) }
+    if (confirmArrival) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmArrival = false; onDismiss() },
+            title = { Text("¿Ya estás en el sitio?") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                com.example.journey.TripActions.mark(context, activity.ownerId, activity.id, "",
+                    com.example.journey.JourneyStore.destination(activity), activity.latitude, activity.longitude, true)
+                confirmArrival = false
+                onDismiss()
+            }) { Text("Ya llegué") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = {
+                confirmArrival = false
+                onDismiss()
+            }) { Text("Todavía no") } },
+        )
+        return
+    }
     val resolvedSupplier = supplierDisplayName.ifBlank { activity.supplierName }.trim()
     val resolvedVenue = venueDisplayName.ifBlank { activity.venueName }.trim()
 
@@ -265,7 +283,10 @@ fun SupplierQuickMessageSheet(
                     if (trimmed.isNotEmpty()) {
                         val launched = launchWhatsAppMessage(context, supplierRawPhone, trimmed)
                         if (launched) {
-                            onDismiss()
+                            if (selectedPreset == SupplierMessagePreset.ARRIVED &&
+                                com.example.journey.JourneyStore.read(context, activity.ownerId, activity.id).end == 0L)
+                                confirmArrival = true
+                            else onDismiss()
                         } else {
                             onFeedback(openErrorMsg)
                         }

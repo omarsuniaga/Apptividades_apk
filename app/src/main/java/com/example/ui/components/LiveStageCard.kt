@@ -70,6 +70,7 @@ fun LiveStageCard(
     onQuickMessage: (SupplierMessagePreset?) -> Unit,
     onToggleUnderControl: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    routeKey: String = "",
 ) {
     val colors = ApptividadesThemeDefaults.colors
     val context = LocalContext.current
@@ -317,6 +318,18 @@ fun LiveStageCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
+            val trip = com.example.journey.JourneyStore.read(context, activity.ownerId, activity.id)
+            if (trip.end == 0L && phase != LiveStagePhase.COMPLETED) {
+                Button(onClick = {
+                    com.example.journey.TripActions.mark(context, activity.ownerId, activity.id, routeKey,
+                        com.example.journey.JourneyStore.destination(activity), activity.latitude, activity.longitude,
+                        arrive = trip.start > 0)
+                }) { Text(if (trip.start == 0L) "Ya salí" else "Ya llegué") }
+            }
+            if (trip.start > 0 && trip.end == 0L) {
+                val elapsed = ((System.currentTimeMillis() - trip.start) / 60000).coerceAtLeast(0)
+                Text("${elapsed} min de viaje · ${com.example.journey.TripActions.status(snapshot, trip)}")
+            }
             // Primary 1-tap actions: Smart WhatsApp + Maps + Waze
             Row(
                 modifier = Modifier.fillMaxWidth(),

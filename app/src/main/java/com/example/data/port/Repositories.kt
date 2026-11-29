@@ -263,12 +263,16 @@ interface AccountDeletionPort {
 
 interface WidgetSyncPort {
     fun updateNextGigWidget(
+        settings: com.example.domain.model.LabSettings,
+        routes: Map<String, com.example.domain.model.CachedActivityRoute>,
+        timings: Map<String, com.example.domain.model.ActivityTimelineOverride>,
         activities: List<Activity>,
         departures: Map<String, ScheduledDeparture>,
         today: LocalDate,
         venueDisplay: (String) -> String,
         supplierDisplay: (String) -> String,
     )
+    fun clearJourneyHistory(owner: String)
     fun clearNextGigWidget()
 }
 

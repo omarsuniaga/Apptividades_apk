@@ -60,6 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.collectAsState
+import com.example.journey.JourneyStore
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -161,7 +163,10 @@ fun InicioScreen(
         }
     }
 
+    val journeyContext = LocalContext.current
+    val journeyRevision by JourneyStore.revision.collectAsState()
     val featuredToday = remember(
+        journeyRevision,
         state.activities,
         state.today,
         nowLocal,
@@ -176,6 +181,9 @@ fun InicioScreen(
             settings = state.settings,
             routes = state.activityRoutes,
             timings = state.activityTimings,
+            reading = { JourneyStore.read(journeyContext, it.ownerId, it.id) },
+            learnedMinutes = { JourneyStore.mean(journeyContext, it.ownerId,
+                JourneyStore.route(it, state.settings, state.activityRoutes[it.id])) },
         )
     }
 
@@ -476,6 +484,7 @@ fun InicioScreen(
                             act.eventDate.atTime(act.eventTime).isAfter(nowLocal)
                         LiveStageCard(
                             featured = featuredToday,
+                            routeKey = JourneyStore.route(act, state.settings, state.activityRoutes[act.id]),
                             venueDisplay = state.venueResolution.displayName(act.venueName),
                             supplierDisplay = state.supplierResolution.displayName(act.supplierName),
                             showContingencyControl = showControl,
