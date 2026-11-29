@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.outlined.Forum
 import com.example.domain.rules.effectiveDriveMinutes
 import com.example.ui.components.withLatestLeave
 import com.example.ui.components.routeSummaryText
@@ -120,6 +121,7 @@ fun InicioScreen(
     onSetContingencyUnderControl: (String, Boolean) -> Unit = { _, _ -> },
     onOpenQuoteCreator: () -> Unit = {},
     onOpenQuoteFunnel: () -> Unit = {},
+    onOpenGigRequests: () -> Unit = {},
     onOpenCrm: () -> Unit = {},
     onOpenAiAnalyst: () -> Unit = {},
 ) {
@@ -316,6 +318,27 @@ fun InicioScreen(
                                         onOpenQuoteCreator()
                                     },
                                     modifier = Modifier.testTag("inicio_menu_quotes"),
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.nav_gig_requests),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = colors.ink,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Forum,
+                                            contentDescription = null,
+                                            tint = colors.accentHover,
+                                        )
+                                    },
+                                    onClick = {
+                                        showQuickMenu = false
+                                        onOpenGigRequests()
+                                    },
+                                    modifier = Modifier.testTag("inicio_menu_gig_requests"),
                                 )
                                 DropdownMenuItem(
                                     text = {

@@ -1,5 +1,13 @@
 package com.example.ui.viewmodel
 
+import com.example.domain.model.performanceMinutes
+import com.example.domain.rules.ShortcutAction
+import com.example.domain.rules.ShortcutRanker
+import com.example.domain.rules.ShortcutPrefs
+import com.example.domain.rules.ShortcutKind
+import com.example.domain.rules.ShortcutChoices
+import com.example.data.port.ShortcutPort
+import com.example.data.port.GigRequestPort
 import com.example.domain.rules.TrackedRoute
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -120,6 +128,7 @@ data class AppDataState(
     val activityRoutes: Map<String, CachedActivityRoute> = emptyMap(),
     val activityTimings: Map<String, ActivityTimelineOverride> = emptyMap(),
     val trackedRoutes: Map<String, TrackedRoute> = emptyMap(),
+    val shortcutPrefs: Map<ShortcutKind, ShortcutPrefs> = emptyMap(),
     val activityFinancialRecords: Map<String, ActivityFinancialRecord> = emptyMap(),
     val contingencyUnderControlIds: Set<String> = emptySet(),
     val privacyPreferences: PrivacyPreferences = PrivacyPreferences(),
@@ -182,6 +191,20 @@ data class AppDataState(
             defaultCurrency = settings.defaultCurrency,
             convertMixedCurrencies = privacyPreferences.convertMixedCurrencies,
             defaultUsdToDopRate = privacyPreferences.defaultUsdToDopRate,
+        )
+    }
+
+    val supplierChoices: ShortcutChoices by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ShortcutRanker.choose(
+            ShortcutRanker.supplierUsage(activities, today),
+            shortcutPrefs[ShortcutKind.SUPPLIER] ?: ShortcutPrefs(),
+        )
+    }
+
+    val typeChoices: ShortcutChoices by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ShortcutRanker.choose(
+            ShortcutRanker.typeUsage(activities, today),
+            shortcutPrefs[ShortcutKind.EVENT_TYPE] ?: ShortcutPrefs(),
         )
     }
 
@@ -273,6 +296,8 @@ class MainViewModel(
     private val accountDeletionPort: AccountDeletionPort? = null,
     private val widgetSyncPort: WidgetSyncPort? = null,
     private val groqAiPort: GroqAiPort? = null,
+    private val gigRequestPort: GigRequestPort? = null,
+    private val shortcutPort: ShortcutPort? = null,
     private val todayProvider: () -> LocalDate = { DominicanFormatter.todaySantoDomingo() },
 ) : ViewModel() {
 
@@ -316,6 +341,11 @@ class MainViewModel(
         viewModelScope.launch {
             departureAlarmPort.observeActivityTimings().collect { timings ->
                 _dataState.update { it.copy(activityTimings = timings) }
+            }
+        }
+        viewModelScope.launch {
+            shortcutPort?.observeShortcuts()?.collect { shortcuts ->
+                _dataState.update { it.copy(shortcutPrefs = shortcuts) }
             }
         }
         viewModelScope.launch {
@@ -705,6 +735,8 @@ class MainViewModel(
             runCatching { brandProfilePort?.clearBrandProfile() }
             runCatching { groqAiPort?.clearApiKey() }
             runCatching { departureAlarmPort.clearTrackedRoutes() }
+            runCatching { gigRequestPort?.clearGigRequests() }
+            runCatching { shortcutPort?.clearShortcuts() }
             runCatching { loginHistoryRepository?.clearHistory() }
             runCatching { widgetSyncPort?.clearNextGigWidget() }
             authRepository.signOut()
@@ -945,7 +977,9 @@ class MainViewModel(
         excludeActivityId = excludeActivityId,
         excludeSeriesId = excludeSeriesId,
         candidateEventMinutes = candidateEventMinutes,
-        activityEventMinutesProvider = { _dataState.value.activityTimings[it.id]?.eventMinutes },
+        activityEventMinutesProvider = {
+            _dataState.value.activityTimings[it.id].performanceMinutes(_dataState.value.settings)
+        },
     )
 
     fun setContingencyUnderControl(activityId: String, underControl: Boolean) {
@@ -971,6 +1005,30 @@ class MainViewModel(
         }?.phone
     }
 
+    fun changeShortcut(kind: ShortcutKind, key: String, action: ShortcutAction) {
+        viewModelScope.launch {
+            shortcutPort?.updateShortcuts(kind) { prefs ->
+                when (action) {
+                    ShortcutAction.PIN -> prefs.pin(key)
+                    ShortcutAction.UNPIN -> prefs.unpin(key)
+                    ShortcutAction.REMOVE -> prefs.hide(key)
+                }
+            }
+        }
+    }
+
+    /** What was just saved stays at hand, even with a single gig in the future. */
+    private suspend fun rememberUsedShortcuts(draft: ActivityDraft) {
+        val now = System.currentTimeMillis()
+        shortcutPort?.updateShortcuts(ShortcutKind.SUPPLIER) { prefs ->
+            val names = _dataState.value.activities.map { it.supplierName } + draft.supplierName
+            prefs.used(NameNormalizer.buildSupplierResolution(names).canonicalKey(draft.supplierName), now)
+        }
+        shortcutPort?.updateShortcuts(ShortcutKind.EVENT_TYPE) {
+            it.used(NameNormalizer.normalizeKey(draft.typeLabel), now)
+        }
+    }
+
     // Activity CRUD
     fun saveNewActivity(
         draft: ActivityDraft,
@@ -990,6 +1048,7 @@ class MainViewModel(
             }
             _dataState.update { it.copy(isMutating = false) }
             createdIdsResult.onSuccess { createdIds ->
+                runCatching { rememberUsedShortcuts(draft) }
                 if (cachedRoute != null && draft.latitude != null && draft.longitude != null) {
                     createdIds.forEach { newId ->
                         departureAlarmPort.saveCachedRouteForActivity(
@@ -1047,6 +1106,7 @@ class MainViewModel(
             }
             _dataState.update { it.copy(isMutating = false) }
             updatedIdsResult.onSuccess { updatedIds ->
+                runCatching { rememberUsedShortcuts(draft) }
                 if (cachedRoute != null && draft.latitude != null && draft.longitude != null) {
                     updatedIds.forEach { id ->
                         departureAlarmPort.saveCachedRouteForActivity(
@@ -1843,6 +1903,8 @@ class MainViewModel(
         private val accountDeletionPort: AccountDeletionPort? = null,
         private val widgetSyncPort: WidgetSyncPort? = null,
         private val groqAiPort: GroqAiPort? = null,
+        private val gigRequestPort: GigRequestPort? = null,
+        private val shortcutPort: ShortcutPort? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1864,6 +1926,8 @@ class MainViewModel(
                 accountDeletionPort = accountDeletionPort,
                 widgetSyncPort = widgetSyncPort,
                 groqAiPort = groqAiPort,
+                gigRequestPort = gigRequestPort,
+                shortcutPort = shortcutPort,
             ) as T
         }
     }

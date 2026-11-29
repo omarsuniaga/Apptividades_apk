@@ -106,6 +106,8 @@ data class ActivityDraft(
     val tags: List<String> = emptyList(),
     val latitude: Double? = null,
     val longitude: Double? = null,
+    /** Type chosen by the artist; [category] only decides whether it is fixed or occasional. */
+    val typeLabel: String = category.label,
 )
 
 data class Venue(
@@ -231,6 +233,9 @@ data class ActivityTimelineOverride(
     val eventMinutes: Int? = null,
     val teardownMinutes: Int? = null,
     val internalTransferOutMinutes: Int? = null,
+    /** Sets with an intermission between them; [eventMinutes] stays the playing time. */
+    val setCount: Int? = null,
+    val setBreakMinutes: Int? = null,
 ) {
     val hasAnyOverride: Boolean
         get() = prepMinutes != null ||
@@ -241,8 +246,35 @@ data class ActivityTimelineOverride(
             preStartMarginMinutes != null ||
             eventMinutes != null ||
             teardownMinutes != null ||
-            internalTransferOutMinutes != null
+            internalTransferOutMinutes != null ||
+            setCount != null ||
+            setBreakMinutes != null
 }
+
+const val MAX_SETS = 6
+const val MAX_SET_BREAK_MINUTES = 180
+
+val ActivityTimelineOverride?.hasSetBreaks: Boolean
+    get() = this != null && (setCount ?: 0) >= 2 && (setBreakMinutes ?: 0) > 0
+
+/** One intermission between each pair of sets. */
+val ActivityTimelineOverride?.breakTotalMinutes: Int
+    get() {
+        if (this == null || !hasSetBreaks) return 0
+        return (setCount!!.coerceAtMost(MAX_SETS) - 1) * setBreakMinutes!!.coerceAtMost(MAX_SET_BREAK_MINUTES)
+    }
+
+/** Time from the first note to the last: playing time plus intermissions. */
+fun ActivityTimelineOverride?.performanceMinutes(settings: LabSettings): Int =
+    (this?.eventMinutes ?: settings.eventMinutes) + breakTotalMinutes
+
+/** The intermissions describe the gig, so resetting the other times keeps them. */
+fun ActivityTimelineOverride?.setBreaksOnly(): ActivityTimelineOverride? =
+    if (this == null || !hasSetBreaks) {
+        null
+    } else {
+        ActivityTimelineOverride(activityId = activityId, setCount = setCount, setBreakMinutes = setBreakMinutes)
+    }
 
 data class AuthSession(
     val userId: String,

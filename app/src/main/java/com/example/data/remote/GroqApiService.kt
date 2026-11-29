@@ -27,6 +27,12 @@ data class GroqChatRequestDto(
     // Reasoning models count their hidden reasoning tokens here, so keep generous headroom.
     @Json(name = "max_completion_tokens") val maxCompletionTokens: Int = 3000,
     @Json(name = "reasoning_effort") val reasoningEffort: String? = null,
+    @Json(name = "response_format") val responseFormat: GroqResponseFormatDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GroqResponseFormatDto(
+    val type: String = "json_object",
 )
 
 @JsonClass(generateAdapter = true)

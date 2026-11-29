@@ -1,5 +1,13 @@
 package com.example.data.local
 
+import com.example.data.port.ShortcutPort
+import com.example.domain.rules.ShortcutPrefs
+import com.example.domain.rules.ShortcutKind
+import com.example.data.port.GigRequestPort
+import com.example.domain.model.Currency
+import com.example.domain.model.GigCategory
+import com.example.domain.rules.GigRequestStatus
+import com.example.domain.rules.GigRequest
 import com.example.domain.rules.TrackedRoute
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.flow.onStart
@@ -60,7 +68,7 @@ interface SessionStorage {
 class SessionDataStore(
     private val context: Context,
     private val tokenCipher: TokenCipher = AndroidKeystoreTokenCipher(),
-) : SessionStorage, PrivacyPreferencesPort, BrandProfilePort {
+) : SessionStorage, PrivacyPreferencesPort, BrandProfilePort, GigRequestPort, ShortcutPort {
 
     private object Keys {
         val USER_ID = stringPreferencesKey("auth_user_id")
@@ -532,6 +540,8 @@ class SessionDataStore(
                     item.setupMinutes?.let { put("setupMinutes", it) }
                     item.preStartMarginMinutes?.let { put("preStartMarginMinutes", it) }
                     item.eventMinutes?.let { put("eventMinutes", it) }
+                    item.setCount?.let { put("setCount", it) }
+                    item.setBreakMinutes?.let { put("setBreakMinutes", it) }
                     item.teardownMinutes?.let { put("teardownMinutes", it) }
                     item.internalTransferOutMinutes?.let { put("internalTransferOutMinutes", it) }
                 }
@@ -671,6 +681,137 @@ class SessionDataStore(
         }.getOrDefault(emptyMap())
     }
 
+    private fun shortcutsName(userId: String) = stringPreferencesKey("shortcuts_json_$userId")
+
+    override fun observeShortcuts(): Flow<Map<ShortcutKind, ShortcutPrefs>> =
+        context.apptividadesDataStore.data.map { prefs ->
+            val userId = prefs[Keys.USER_ID]
+            parseShortcuts(userId?.let { prefs[shortcutsName(it)] })
+        }
+
+    override suspend fun updateShortcuts(kind: ShortcutKind, change: (ShortcutPrefs) -> ShortcutPrefs) {
+        context.apptividadesDataStore.edit { prefs ->
+            val userId = prefs[Keys.USER_ID] ?: return@edit
+            val all = parseShortcuts(prefs[shortcutsName(userId)]).toMutableMap()
+            all[kind] = change(all[kind] ?: ShortcutPrefs())
+            val root = JSONObject()
+            all.forEach { (key, value) ->
+                val usedAt = JSONObject()
+                value.usedAt.forEach { (name, at) -> usedAt.put(name, at) }
+                root.put(
+                    key.name,
+                    JSONObject()
+                        .put("pinned", JSONArray(value.pinned.toList()))
+                        .put("hidden", JSONArray(value.hidden.toList()))
+                        .put("usedAt", usedAt),
+                )
+            }
+            prefs[shortcutsName(userId)] = root.toString()
+        }
+    }
+
+    override suspend fun clearShortcuts() {
+        context.apptividadesDataStore.edit { prefs ->
+            prefs[Keys.USER_ID]?.let { prefs.remove(shortcutsName(it)) }
+        }
+    }
+
+    private fun parseShortcuts(raw: String?): Map<ShortcutKind, ShortcutPrefs> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            ShortcutKind.entries.mapNotNull { kind ->
+                val obj = root.optJSONObject(kind.name) ?: return@mapNotNull null
+                fun names(key: String): Set<String> = obj.optJSONArray(key)
+                    ?.let { arr -> (0 until arr.length()).map(arr::getString).toSet() }
+                    .orEmpty()
+                val usedAt = obj.optJSONObject("usedAt")
+                kind to ShortcutPrefs(
+                    pinned = names("pinned"),
+                    hidden = names("hidden"),
+                    usedAt = usedAt?.keys()?.asSequence()?.associateWith { usedAt.getLong(it) }.orEmpty(),
+                )
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun gigRequestsName(userId: String) = stringPreferencesKey("gig_requests_json_$userId")
+
+    override fun observeGigRequests(): Flow<List<GigRequest>> =
+        context.apptividadesDataStore.data.map { prefs ->
+            val userId = prefs[Keys.USER_ID]
+            parseGigRequests(userId?.let { prefs[gigRequestsName(it)] })
+        }
+
+    override suspend fun saveGigRequest(request: GigRequest) = editGigRequests { list ->
+        val index = list.indexOfFirst { it.id == request.id }
+        if (index >= 0) list[index] = request else list.add(0, request)
+    }
+
+    override suspend fun deleteGigRequest(id: String) = editGigRequests { list -> list.removeAll { it.id == id } }
+
+    override suspend fun clearGigRequests() {
+        context.apptividadesDataStore.edit { prefs ->
+            prefs[Keys.USER_ID]?.let { prefs.remove(gigRequestsName(it)) }
+        }
+    }
+
+    private suspend fun editGigRequests(change: (MutableList<GigRequest>) -> Unit) {
+        context.apptividadesDataStore.edit { prefs ->
+            val userId = prefs[Keys.USER_ID] ?: return@edit
+            val list = parseGigRequests(prefs[gigRequestsName(userId)]).toMutableList()
+            change(list)
+            val arr = JSONArray()
+            list.forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("supplierName", item.supplierName)
+                        item.date?.let { put("date", it.toString()) }
+                        item.startTime?.let { put("startTime", it.toString()) }
+                        item.endTime?.let { put("endTime", it.toString()) }
+                        put("venueName", item.venueName)
+                        item.amount?.let { put("amount", it.toPlainString()) }
+                        put("currency", item.currency.name)
+                        put("status", item.status.name)
+                        put("doubts", JSONArray(item.doubts))
+                        put("receivedOn", item.receivedOn.toString())
+                        item.category?.let { put("category", it.name) }
+                        put("addedToAgenda", item.addedToAgenda)
+                    }
+                )
+            }
+            prefs[gigRequestsName(userId)] = arr.toString()
+        }
+    }
+
+    private fun parseGigRequests(raw: String?): List<GigRequest> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { index ->
+                val obj = arr.getJSONObject(index)
+                val doubts = obj.optJSONArray("doubts")
+                GigRequest(
+                    id = obj.getString("id"),
+                    supplierName = obj.optString("supplierName"),
+                    date = obj.optTextOrNull("date")?.let(LocalDate::parse),
+                    startTime = obj.optTextOrNull("startTime")?.let(LocalTime::parse),
+                    endTime = obj.optTextOrNull("endTime")?.let(LocalTime::parse),
+                    venueName = obj.optString("venueName"),
+                    amount = obj.optTextOrNull("amount")?.toBigDecimalOrNull(),
+                    currency = Currency.entries.firstOrNull { it.name == obj.optString("currency") } ?: Currency.DOP,
+                    status = GigRequestStatus.entries.firstOrNull { it.name == obj.optString("status") }
+                        ?: GigRequestStatus.CONSULTA,
+                    doubts = doubts?.let { list -> (0 until list.length()).map(list::getString) }.orEmpty(),
+                    receivedOn = LocalDate.parse(obj.getString("receivedOn")),
+                    category = GigCategory.entries.firstOrNull { it.name == obj.optString("category") },
+                    addedToAgenda = obj.optBoolean("addedToAgenda", false),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun trackedRoutesName(userId: String) = stringPreferencesKey("tracked_routes_json_$userId")
 
     /** Routes the artist measured. They belong to the account and survive signing out. */
@@ -792,6 +933,8 @@ class SessionDataStore(
                     setupMinutes = optIntOrNull("setupMinutes"),
                     preStartMarginMinutes = optIntOrNull("preStartMarginMinutes"),
                     eventMinutes = optIntOrNull("eventMinutes"),
+                    setCount = optIntOrNull("setCount"),
+                    setBreakMinutes = optIntOrNull("setBreakMinutes"),
                     teardownMinutes = optIntOrNull("teardownMinutes"),
                     internalTransferOutMinutes = optIntOrNull("internalTransferOutMinutes"),
                 )

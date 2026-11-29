@@ -1,5 +1,12 @@
 package com.example
 
+import com.example.domain.model.performanceMinutes
+import com.example.domain.model.ActivityDraft
+import com.example.domain.rules.durationMinutes
+import com.example.domain.rules.GigRequestStatus
+import com.example.ui.screens.GigRequestsScreen
+import com.example.ui.viewmodel.AgendaSnapshot
+import com.example.ui.viewmodel.GigRequestViewModel
 import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -140,6 +147,7 @@ const val ROUTE_QUOTE_FUNNEL = "quote_funnel"
 const val ROUTE_CRM = "crm"
 const val ROUTE_HOTEL_SEASON = "hotel_season"
 const val ROUTE_AI_ANALYTICS = "ai_analytics"
+const val ROUTE_GIG_REQUESTS = "gig_requests"
 
 private data class NotificationDeepLink(
     val openTab: String? = null,
@@ -193,6 +201,15 @@ class MainActivity : ComponentActivity() {
                     accountDeletionPort = appContainer.accountDeletionPort,
                     widgetSyncPort = appContainer.widgetSyncPort,
                     groqAiPort = appContainer.groqAiPort,
+                    gigRequestPort = appContainer.gigRequestPort,
+                    shortcutPort = appContainer.shortcutPort,
+                )
+            )
+            val gigVm: GigRequestViewModel = viewModel(
+                factory = GigRequestViewModel.Factory(
+                    requestPort = appContainer.gigRequestPort,
+                    groqAiPort = appContainer.groqAiPort,
+                    maps = appContainer.mapsAndLocationPort,
                 )
             )
             val funnelVm: QuoteFunnelViewModel = viewModel(
@@ -250,6 +267,7 @@ class MainActivity : ComponentActivity() {
                     viewModel = vm,
                     funnelViewModel = funnelVm,
                     crmViewModel = crmVm,
+                    gigViewModel = gigVm,
                     pendingDeepLink = deepLink,
                     onConsumeDeepLink = { _pendingDeepLink.value = null },
                 )
@@ -295,6 +313,7 @@ private fun ApptividadesRoot(
     viewModel: MainViewModel,
     funnelViewModel: QuoteFunnelViewModel,
     crmViewModel: CrmViewModel,
+    gigViewModel: GigRequestViewModel,
     pendingDeepLink: NotificationDeepLink?,
     onConsumeDeepLink: () -> Unit,
 ) {
@@ -416,6 +435,7 @@ private fun ApptividadesRoot(
                     viewModel = viewModel,
                     funnelViewModel = funnelViewModel,
                     crmViewModel = crmViewModel,
+                    gigViewModel = gigViewModel,
                     pendingDeepLink = pendingDeepLink,
                     onConsumeDeepLink = onConsumeDeepLink,
                     onToggleAppLock = { enable, onUnavailable ->
@@ -466,6 +486,7 @@ private fun ApptividadesSignedInShell(
     viewModel: MainViewModel,
     funnelViewModel: QuoteFunnelViewModel,
     crmViewModel: CrmViewModel,
+    gigViewModel: GigRequestViewModel,
     pendingDeepLink: NotificationDeepLink?,
     onConsumeDeepLink: () -> Unit,
     onToggleAppLock: (enable: Boolean, onUnavailable: (String) -> Unit) -> Unit,
@@ -627,8 +648,7 @@ private fun ApptividadesSignedInShell(
     fun exportActivityToCalendar(activity: Activity) {
         val supplierDisplay = dataState.supplierResolution.displayName(activity.supplierName)
         val venueDisplay = dataState.venueResolution.displayName(activity.venueName)
-        val durationMin = dataState.activityTimings[activity.id]?.eventMinutes
-            ?: dataState.settings.eventMinutes
+        val durationMin = dataState.activityTimings[activity.id].performanceMinutes(dataState.settings)
         val exported = CalendarEventExporter.exportActivityToCalendar(
             context = context,
             activity = activity,
@@ -723,6 +743,7 @@ private fun ApptividadesSignedInShell(
                         onSetContingencyUnderControl = viewModel::setContingencyUnderControl,
                         onOpenQuoteCreator = { navController.navigate(ROUTE_QUOTE_CREATOR) },
                         onOpenQuoteFunnel = { navController.navigate(ROUTE_QUOTE_FUNNEL) },
+                        onOpenGigRequests = { navController.navigate(ROUTE_GIG_REQUESTS) },
                         onOpenCrm = { navController.navigate(ROUTE_CRM) },
                         onOpenAiAnalyst = { navController.navigate(ROUTE_AI_ANALYTICS) },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
@@ -1232,6 +1253,86 @@ private fun ApptividadesSignedInShell(
                     )
                 }
 
+                composable(ROUTE_GIG_REQUESTS) {
+                    val gigState by gigViewModel.state.collectAsStateWithLifecycle()
+                    val savedRequests by gigViewModel.saved.collectAsStateWithLifecycle()
+                    val agenda = AgendaSnapshot(
+                        activities = dataState.activities,
+                        settings = dataState.settings,
+                        timings = dataState.activityTimings,
+                        trackedRoutes = dataState.trackedRoutes,
+                        venues = dataState.allSavedVenues,
+                    )
+                    GigRequestsScreen(
+                        drafts = gigState.drafts,
+                        saved = savedRequests,
+                        availability = gigState.availability,
+                        isAnalyzing = gigState.isAnalyzing,
+                        error = gigState.error,
+                        foundNothing = gigState.lastAnalysisFoundNothing,
+                        hasGroqKey = dataState.aiSettings.isConfigured,
+                        suppliers = (dataState.frequentSuppliers.map { it.displayName } + dataState.suppliers.map { it.name })
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinctBy { it.lowercase() }
+                            .take(8),
+                        venues = dataState.allSavedVenues,
+                        today = dataState.today,
+                        usualRate = viewModel::usualRateFor,
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                        onAnalyze = { text, supplier, receivedOn -> gigViewModel.analyze(text, supplier, receivedOn, agenda) },
+                        onUpdateDraft = { gigViewModel.updateDraft(it, agenda) },
+                        onDiscardDraft = gigViewModel::discardDraft,
+                        onSave = gigViewModel::save,
+                        onDelete = gigViewModel::delete,
+                        onCheckSaved = { gigViewModel.checkAvailability(it, agenda) },
+                        onAddToAgenda = { entry ->
+                            val request = entry.request
+                            val draft = ActivityDraft(
+                                supplierName = request.supplierName,
+                                category = entry.category,
+                                eventDate = request.date ?: return@GigRequestsScreen,
+                                eventTime = request.startTime,
+                                venueId = entry.venue?.id?.takeIf { it.isNotBlank() },
+                                venueName = entry.venue?.name ?: request.venueName,
+                                description = null,
+                                amount = entry.amount,
+                                currency = request.currency,
+                                isPaid = false,
+                                latitude = entry.venue?.latitude,
+                                longitude = entry.venue?.longitude,
+                            )
+                            val duration = request.durationMinutes?.let { ActivityTimelineOverride(eventMinutes = it) }
+                            viewModel.saveNewActivity(draft, 1, null, duration, null) { result ->
+                                if (result.isSuccess) {
+                                    val status = if (request.status == GigRequestStatus.CONSULTA) {
+                                        GigRequestStatus.ACEPTADA
+                                    } else {
+                                        request.status
+                                    }
+                                    gigViewModel.save(
+                                        request.copy(addedToAgenda = true, status = status, amount = entry.amount),
+                                    )
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(context.getString(R.string.gig_requests_added))
+                                    }
+                                }
+                            }
+                        },
+                        onCopy = { text ->
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("respuesta", text))
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(context.getString(R.string.gig_requests_copied))
+                            }
+                        },
+                        onOpenWhatsApp = { supplier, message ->
+                            openWhatsApp(context, viewModel.findSupplierPhone(supplier), message)
+                        },
+                    )
+                }
+
                 composable(ROUTE_AI_ANALYTICS) {
                     GroqAnalyticsScreen(
                         state = dataState,
@@ -1298,6 +1399,10 @@ private fun ApptividadesSignedInShell(
                     onSaveDefaultSettings = { updated -> viewModel.saveSettings(updated) {} },
                     trackedRoutes = dataState.trackedRoutes,
                     onSaveTrackedRoute = viewModel::saveTrackedRoute,
+                    supplierChoices = dataState.supplierChoices,
+                    typeChoices = dataState.typeChoices,
+                    knownActivities = dataState.activities,
+                    onShortcutAction = viewModel::changeShortcut,
                     defaultUsdToDopRate = dataState.privacyPreferences.defaultUsdToDopRate,
                     initialFinancialRecord = pendingNewFinancialRecord,
                     today = dataState.today,
@@ -1353,6 +1458,10 @@ private fun ApptividadesSignedInShell(
                     onSaveDefaultSettings = { updated -> viewModel.saveSettings(updated) {} },
                     trackedRoutes = dataState.trackedRoutes,
                     onSaveTrackedRoute = viewModel::saveTrackedRoute,
+                    supplierChoices = dataState.supplierChoices,
+                    typeChoices = dataState.typeChoices,
+                    knownActivities = dataState.activities,
+                    onShortcutAction = viewModel::changeShortcut,
                     onQuickMessageSupplier = { quickMessageRequest = it to SupplierMessagePreset.ARRIVED },
                     onExportToCalendar = ::exportActivityToCalendar,
                     defaultUsdToDopRate = dataState.privacyPreferences.defaultUsdToDopRate,

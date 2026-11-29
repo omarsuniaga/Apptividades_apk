@@ -1,5 +1,14 @@
 package com.example.ui.screens
 
+import com.example.domain.model.setBreaksOnly
+import com.example.domain.model.breakTotalMinutes
+import com.example.ui.components.EventTypeSection
+import com.example.ui.components.EventTypeSelection
+import com.example.ui.components.ShortcutPicker
+import com.example.domain.rules.ShortcutKind
+import com.example.domain.rules.ShortcutItem
+import com.example.domain.rules.ShortcutChoices
+import com.example.domain.rules.ShortcutAction
 import com.example.ui.components.MyRouteSection
 import com.example.domain.rules.withTracked
 import com.example.domain.rules.timingOverride
@@ -156,6 +165,14 @@ fun ActivityFormScreen(
     onFinancialRecordChanged: (ActivityFinancialRecord) -> Unit = {},
     trackedRoutes: Map<String, TrackedRoute> = emptyMap(),
     onSaveTrackedRoute: (venueKey: String, route: TrackedRoute?) -> Unit = { _, _ -> },
+    supplierChoices: ShortcutChoices = ShortcutChoices(
+        visible = frequentSuppliers.map { ShortcutItem(it.canonicalKey, it.displayName) },
+    ),
+    typeChoices: ShortcutChoices = ShortcutChoices(
+        visible = GigCategory.entries.map { ShortcutItem(NameNormalizer.normalizeKey(it.label), it.label) },
+    ),
+    knownActivities: List<Activity> = emptyList(),
+    onShortcutAction: (ShortcutKind, String, ShortcutAction) -> Unit = { _, _, _ -> },
 ) {
     val colors = ApptividadesThemeDefaults.colors
     val isEditing = existingActivity != null
@@ -171,20 +188,12 @@ fun ActivityFormScreen(
         val existingName = existingActivity?.supplierName.orEmpty()
         mutableStateOf(
             existingName.isNotBlank() &&
-                frequentSuppliers.none {
-                    NameNormalizer.normalizeKey(it.displayName) == NameNormalizer.normalizeKey(existingName)
+                supplierChoices.visible.none {
+                    NameNormalizer.normalizeKey(it.label) == NameNormalizer.normalizeKey(existingName)
                 }
         )
     }
-    var selectedCategory by remember(existingActivity?.id) {
-        mutableStateOf(
-            if (existingActivity != null) {
-                GigCategory.infer(existingActivity.activityType, existingActivity.description)
-            } else {
-                GigCategory.ACTIVIDAD_FIJA
-            }
-        )
-    }
+    val typeSelection = remember(existingActivity?.id) { EventTypeSelection(existingActivity) }
     var eventDate by remember(existingActivity?.id, initialDate) {
         mutableStateOf(existingActivity?.eventDate ?: initialDate)
     }
@@ -243,23 +252,7 @@ fun ActivityFormScreen(
     var timingOverride by remember(existingActivity?.id, initialTimingOverride) {
         mutableStateOf(initialTimingOverride)
     }
-    val durationPresets = remember { listOf(45, 60, 90, 120) }
     val effectiveEventMinutes = timingOverride?.eventMinutes ?: settings.eventMinutes
-    var customDurationMode by remember(existingActivity?.id, initialTimingOverride?.eventMinutes) {
-        mutableStateOf(effectiveEventMinutes !in durationPresets)
-    }
-    var customDurationText by remember(existingActivity?.id, initialTimingOverride?.eventMinutes) {
-        mutableStateOf(effectiveEventMinutes.toString())
-    }
-
-    fun applyEventDurationMinutes(minutes: Int) {
-        val safe = minutes.coerceIn(15, 720)
-        val base = timingOverride ?: ActivityTimelineOverride(activityId = existingActivity?.id.orEmpty())
-        val nextEventMin = if (safe == settings.eventMinutes) null else safe
-        val updated = base.copy(eventMinutes = nextEventMin).takeIf { it.hasAnyOverride }
-        timingOverride = updated
-        onTimingOverrideChanged(updated)
-    }
     var currency by remember(existingActivity?.id, defaultCurrency) {
         mutableStateOf(existingActivity?.currency ?: defaultCurrency)
     }
@@ -323,13 +316,13 @@ fun ActivityFormScreen(
         base.filterNot { it.canonicalKey in savedKeys }.take(4)
     }
 
-    val conflict = remember(eventDate, eventTime, existingActivity?.id, updateWholeSeries, effectiveEventMinutes) {
+    val conflict = remember(eventDate, eventTime, existingActivity?.id, updateWholeSeries, effectiveEventMinutes, timingOverride.breakTotalMinutes) {
         conflictChecker(
             eventDate,
             eventTime,
             existingActivity?.id,
             if (updateWholeSeries) existingActivity?.seriesId else null,
-            effectiveEventMinutes,
+            effectiveEventMinutes + timingOverride.breakTotalMinutes,
         )
     }
 
@@ -361,12 +354,13 @@ fun ActivityFormScreen(
 
         val draft = ActivityDraft(
             supplierName = selectedSupplierName.trim(),
-            category = selectedCategory,
+            category = typeSelection.category,
             eventDate = eventDate,
             eventTime = eventTime,
             venueId = venueId?.takeIf { it.isNotBlank() },
             venueName = cleanVenue,
-            description = description.trim().ifEmpty { null },
+            description = typeSelection.descriptionToSave(description),
+            typeLabel = typeSelection.labelToSave(),
             amount = parsedAmount,
             currency = currency,
             isPaid = isPaid,
@@ -488,49 +482,27 @@ fun ActivityFormScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.muted,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        frequentSuppliers.forEach { supplier ->
-                            val selected = !customSupplierMode &&
-                                NameNormalizer.normalizeKey(selectedSupplierName) == supplier.canonicalKey
-                            SelectablePillChip(
-                                label = supplier.displayName,
-                                selected = selected,
-                                onClick = { applySupplierSelection(supplier.displayName) },
-                                testTag = "supplier_chip_${supplier.canonicalKey}",
-                            )
-                        }
-                        SelectablePillChip(
-                            label = stringResource(R.string.form_supplier_other),
-                            selected = customSupplierMode,
-                            onClick = {
-                                customSupplierMode = true
-                                if (frequentSuppliers.any {
-                                        it.canonicalKey == NameNormalizer.normalizeKey(selectedSupplierName)
-                                    }
-                                ) {
-                                    selectedSupplierName = ""
+                    ShortcutPicker(
+                        choices = supplierChoices,
+                        selectedKey = if (customSupplierMode) null else NameNormalizer.normalizeKey(selectedSupplierName),
+                        isOtherOpen = customSupplierMode || supplierChoices.visible.isEmpty(),
+                        typedName = if (customSupplierMode || supplierChoices.visible.isEmpty()) selectedSupplierName else "",
+                        placeholder = stringResource(R.string.form_supplier_custom_hint),
+                        chipTagPrefix = "supplier_chip",
+                        inputTag = "form_supplier_custom_input",
+                        onSelect = { applySupplierSelection(it.label) },
+                        onOpenOther = {
+                            customSupplierMode = true
+                            if (supplierChoices.visible.any {
+                                    it.key == NameNormalizer.normalizeKey(selectedSupplierName)
                                 }
-                            },
-                            testTag = "supplier_chip_other",
-                        )
-                    }
-
-                    if (customSupplierMode || frequentSuppliers.isEmpty()) {
-                        OutlinedTextField(
-                            value = selectedSupplierName,
-                            onValueChange = { selectedSupplierName = it },
-                            placeholder = { Text(stringResource(R.string.form_supplier_custom_hint)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = formFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("form_supplier_custom_input"),
-                        )
-                    }
+                            ) {
+                                selectedSupplierName = ""
+                            }
+                        },
+                        onType = { selectedSupplierName = it },
+                        onAction = { item, action -> onShortcutAction(ShortcutKind.SUPPLIER, item.key, action) },
+                    )
                 }
 
                 // Tipo chips
@@ -540,19 +512,12 @@ fun ActivityFormScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.muted,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GigCategory.entries.forEach { category ->
-                            SelectablePillChip(
-                                label = category.label,
-                                selected = selectedCategory == category,
-                                onClick = { selectedCategory = category },
-                                testTag = "type_chip_${category.name.lowercase()}",
-                            )
-                        }
-                    }
+                    EventTypeSection(
+                        selection = typeSelection,
+                        choices = typeChoices,
+                        knownActivities = knownActivities,
+                        onAction = { item, action -> onShortcutAction(ShortcutKind.EVENT_TYPE, item.key, action) },
+                    )
                 }
 
                 // Fecha & Hora row
@@ -631,75 +596,15 @@ fun ActivityFormScreen(
                     }
                 }
 
-                // Event Duration selector (45 / 60 / 90 / 120 min / Otro) synced live with Timeline & Conflicts
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.form_duration_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.muted,
-                        )
-                        Text(
-                            text = stringResource(R.string.form_duration_default_hint, settings.eventMinutes),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                        )
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        durationPresets.forEach { presetMin ->
-                            val selected = !customDurationMode && effectiveEventMinutes == presetMin
-                            SelectablePillChip(
-                                label = stringResource(R.string.form_duration_chip_min, presetMin),
-                                selected = selected,
-                                onClick = {
-                                    customDurationMode = false
-                                    customDurationText = presetMin.toString()
-                                    applyEventDurationMinutes(presetMin)
-                                },
-                                testTag = "form_duration_chip_$presetMin",
-                            )
-                        }
-                        SelectablePillChip(
-                            label = stringResource(R.string.form_duration_other),
-                            selected = customDurationMode,
-                            onClick = {
-                                customDurationMode = true
-                                customDurationText = effectiveEventMinutes.toString()
-                            },
-                            testTag = "form_duration_chip_other",
-                        )
-                    }
-                    if (customDurationMode) {
-                        OutlinedTextField(
-                            value = customDurationText,
-                            onValueChange = { raw ->
-                                if (raw.length <= 3 && raw.all { it.isDigit() }) {
-                                    customDurationText = raw
-                                    val parsed = raw.toIntOrNull()
-                                    if (parsed != null && parsed in 15..720) {
-                                        applyEventDurationMinutes(parsed)
-                                    }
-                                }
-                            },
-                            placeholder = { Text(stringResource(R.string.form_duration_custom_hint)) },
-                            suffix = { Text("min", color = colors.muted) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = formFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("form_duration_custom_input"),
-                        )
-                    }
-                }
+                DurationSection(
+                    activityId = existingActivity?.id.orEmpty(),
+                    override = timingOverride,
+                    settings = settings,
+                    onChange = { updated ->
+                        timingOverride = updated
+                        onTimingOverrideChanged(updated)
+                    },
+                )
 
                 // Inline schedule conflict warning
                 if (conflict != null) {
@@ -1243,13 +1148,10 @@ fun ActivityFormScreen(
                     timingOverride = timingOverride,
                     onApplyActivityOverride = { updatedOverride ->
                         timingOverride = updatedOverride
-                        val nextMin = updatedOverride?.eventMinutes ?: settings.eventMinutes
-                        customDurationMode = nextMin !in durationPresets
-                        customDurationText = nextMin.toString()
                         onTimingOverrideChanged(updatedOverride)
                     },
                     onSaveDefaultSettings = { updatedSettings ->
-                        timingOverride = null
+                        timingOverride = timingOverride.setBreaksOnly()
                         onSaveDefaultSettings(updatedSettings)
                     },
                 )
@@ -1714,7 +1616,7 @@ fun ActivityFormScreen(
 }
 
 @Composable
-private fun SelectablePillChip(
+internal fun SelectablePillChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1744,7 +1646,7 @@ private fun SelectablePillChip(
 }
 
 @Composable
-private fun formFieldColors() = OutlinedTextFieldDefaults.colors(
+internal fun formFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = ApptividadesThemeDefaults.colors.surface,
     unfocusedContainerColor = ApptividadesThemeDefaults.colors.surface,
     focusedBorderColor = ApptividadesThemeDefaults.colors.ink,

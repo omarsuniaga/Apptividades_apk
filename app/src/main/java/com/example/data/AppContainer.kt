@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.data.port.ShortcutPort
+import com.example.data.port.GigRequestPort
 import android.content.Context
 import com.example.alarms.DepartureAlarmScheduler
 import com.example.data.local.ActivityFinanceStore
@@ -102,6 +104,8 @@ class AppContainer(context: Context) {
     val privacyPreferencesPort: PrivacyPreferencesPort = sessionDataStore
 
     val brandProfilePort: BrandProfilePort = sessionDataStore
+    val gigRequestPort: GigRequestPort = sessionDataStore
+    val shortcutPort: ShortcutPort = sessionDataStore
 
     val accountDeletionPort: AccountDeletionPort = SupabaseAccountDeletionRepository(
         httpClient = supabaseHttpClient,

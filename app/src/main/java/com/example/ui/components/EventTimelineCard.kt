@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.domain.model.setBreaksOnly
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -239,11 +240,11 @@ fun EventTimelineCard(
             onSaveAsDefaults = { newSettings ->
                 showAdjustDialog = false
                 onSaveDefaultSettings(newSettings)
-                onApplyActivityOverride(null)
+                onApplyActivityOverride(timingOverride.setBreaksOnly())
             },
             onResetDefaults = {
                 showAdjustDialog = false
-                onApplyActivityOverride(null)
+                onApplyActivityOverride(timingOverride.setBreaksOnly())
             },
         )
     }
@@ -374,7 +375,11 @@ private fun TimelineStepRow(
         )
         TimelineStepKind.EVENT -> Quad(
             Icons.Outlined.MusicNote,
-            stringResource(R.string.timeline_step_event),
+            if (step.breakMinutes > 0) {
+                stringResource(R.string.set_breaks_event_step, step.breakMinutes)
+            } else {
+                stringResource(R.string.timeline_step_event)
+            },
             colors.ink,
             true,
         )
@@ -579,6 +584,8 @@ private fun TimelineAdjustDialog(
             eventMinutes = ev?.takeIf { it != settings.eventMinutes },
             teardownMinutes = td?.takeIf { it != settings.teardownMinutes },
             internalTransferOutMinutes = io?.takeIf { it != settings.internalTransferOutMinutes },
+            setCount = currentOverride?.setCount,
+            setBreakMinutes = currentOverride?.setBreakMinutes,
         )
     }
 

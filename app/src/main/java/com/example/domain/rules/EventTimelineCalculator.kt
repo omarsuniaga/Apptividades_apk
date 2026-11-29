@@ -1,5 +1,6 @@
 package com.example.domain.rules
 
+import com.example.domain.model.breakTotalMinutes
 import com.example.domain.model.ActivityTimelineOverride
 import com.example.domain.model.LabSettings
 import java.time.Duration
@@ -28,6 +29,8 @@ data class TimelineStep(
     val travelBufferMinutes: Int = 0,
     val distanceKm: Double? = null,
     val isEstimatedWithoutTraffic: Boolean = false,
+    /** Intermissions included in an event step. */
+    val breakMinutes: Int = 0,
 )
 
 data class EffectiveTimelineConfig(
@@ -42,6 +45,7 @@ data class EffectiveTimelineConfig(
     val internalTransferOutMinutes: Int,
     val distanceKm: Double?,
     val travelIsManualOverride: Boolean,
+    val breakTotalMinutes: Int = 0,
 )
 
 data class EventTimeline(
@@ -99,7 +103,8 @@ object EventTimelineCalculator {
         val leaveAt = arriveAtVenue.minusMinutes(totalTravelMinutes.toLong())
         val prepareStart = leaveAt.minusMinutes(prep.toLong())
 
-        val eventEnd = eventStart.plusMinutes(eventDuration.toLong())
+        val breakTotal = override.breakTotalMinutes
+        val eventEnd = eventStart.plusMinutes((eventDuration + breakTotal).toLong())
         val teardownEnd = eventEnd.plusMinutes(teardown.toLong())
         val freeAt = teardownEnd.plusMinutes(internalOut.toLong())
 
@@ -163,7 +168,8 @@ object EventTimelineCalculator {
                     kind = TimelineStepKind.EVENT,
                     startAt = eventStart,
                     endAt = eventEnd,
-                    durationMinutes = eventDuration,
+                    durationMinutes = eventDuration + breakTotal,
+                    breakMinutes = breakTotal,
                 )
             )
             add(
@@ -203,6 +209,7 @@ object EventTimelineCalculator {
                 internalTransferOutMinutes = internalOut,
                 distanceKm = effectiveDistance,
                 travelIsManualOverride = travelOverride != null,
+                breakTotalMinutes = breakTotal,
             ),
             prepareStartAt = prepareStart,
             leaveAt = leaveAt,

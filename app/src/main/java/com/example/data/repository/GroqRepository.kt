@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.remote.GroqResponseFormatDto
 import com.example.data.local.SessionDataStore
 import com.example.data.port.GroqAiPort
 import com.example.data.remote.GroqAgendaGigDto
@@ -190,6 +191,33 @@ class GroqRepository(
             ),
         )
     }
+
+    override suspend fun extractJson(systemPrompt: String, userContent: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val apiKey = resolveActiveKey()
+                ?: return@withContext Result.failure(
+                    AppError.Validation("Configura tu API Key de Groq en Ajustes para leer conversaciones.")
+                )
+            val selectedModel = sessionDataStore.observeGroqPrefs().first().selectedModel
+            fun request(jsonMode: Boolean) = GroqChatRequestDto(
+                model = selectedModel.modelId,
+                messages = listOf(
+                    GroqMessageDto(role = "system", content = systemPrompt),
+                    GroqMessageDto(role = "user", content = userContent.take(6_000)),
+                ),
+                temperature = 0.0,
+                reasoningEffort = if (selectedModel.supportsReasoningEffort) "low" else null,
+                responseFormat = if (jsonMode) GroqResponseFormatDto() else null,
+            )
+            // Some models reject JSON mode; the parser also copes with plain text around the JSON.
+            val first = apiService.createChatCompletion(apiKey, request(jsonMode = true))
+            val result = if (first.exceptionOrNull() is AppError.Validation) {
+                apiService.createChatCompletion(apiKey, request(jsonMode = false))
+            } else {
+                first
+            }
+            result.map { it.content }
+        }
 
     fun serializePayloadToJson(payload: GroqAnalysisPayloadDto): String = payloadAdapter.toJson(payload)
 

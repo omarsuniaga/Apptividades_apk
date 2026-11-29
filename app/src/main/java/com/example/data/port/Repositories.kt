@@ -1,5 +1,8 @@
 package com.example.data.port
 
+import com.example.domain.rules.ShortcutPrefs
+import com.example.domain.rules.ShortcutKind
+import com.example.domain.rules.GigRequest
 import com.example.domain.rules.TrackedRoute
 import com.example.domain.model.Activity
 import com.example.domain.model.ActivityDraft
@@ -277,6 +280,21 @@ interface WidgetSyncPort {
     fun clearNextGigWidget()
 }
 
+/** Gig requests read from WhatsApp, stored on the phone per account. */
+interface GigRequestPort {
+    fun observeGigRequests(): Flow<List<GigRequest>>
+    suspend fun saveGigRequest(request: GigRequest)
+    suspend fun deleteGigRequest(id: String)
+    suspend fun clearGigRequests()
+}
+
+/** The artist's pinned and removed shortcuts, stored on the phone per account. */
+interface ShortcutPort {
+    fun observeShortcuts(): Flow<Map<ShortcutKind, ShortcutPrefs>>
+    suspend fun updateShortcuts(kind: ShortcutKind, change: (ShortcutPrefs) -> ShortcutPrefs)
+    suspend fun clearShortcuts()
+}
+
 interface GroqAiPort {
     fun observeAiSettings(): Flow<GroqAiSettings>
     suspend fun saveApiKey(rawKey: String): Result<Unit>
@@ -295,6 +313,10 @@ interface GroqAiPort {
         conversation: List<AiChatMessage>,
         userPrompt: String,
     ): Result<GroqCompletionResult>
+
+    /** One deterministic call that must answer with a JSON object. */
+    suspend fun extractJson(systemPrompt: String, userContent: String): Result<String> =
+        Result.failure(UnsupportedOperationException("Extracción no disponible."))
 }
 
 
