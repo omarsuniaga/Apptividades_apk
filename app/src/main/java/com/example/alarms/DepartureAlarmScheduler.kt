@@ -1,5 +1,11 @@
 package com.example.alarms
 
+import com.example.domain.rules.withTracked
+import com.example.domain.rules.timingOverride
+import com.example.domain.rules.withLearnedDrive
+import com.example.domain.rules.effectiveDriveMinutes
+import com.example.domain.rules.TrackedRoutes
+import com.example.domain.rules.TrackedRoute
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
@@ -20,7 +26,10 @@ import com.example.data.port.GeoPoint
 import com.example.data.port.MapsAndLocationPort
 import com.example.domain.model.Activity
 import com.example.domain.model.ActivityTimelineOverride
+import com.example.data.EventRouteResolver
 import com.example.domain.model.CachedActivityRoute
+import com.example.domain.rules.EventChainPlanner
+import com.example.domain.rules.RouteOriginKind
 import com.example.domain.model.LabSettings
 import com.example.domain.model.SANTO_DOMINGO_ZONE
 import com.example.domain.model.ScheduledDeparture
@@ -39,6 +48,8 @@ class DepartureAlarmScheduler(
     private val mapsAndLocationPort: MapsAndLocationPort,
 ) : DepartureAlarmPort {
 
+    private val routeResolver = EventRouteResolver(mapsAndLocationPort)
+
     private val alarmManager: AlarmManager?
         get() = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
 
@@ -53,6 +64,17 @@ class DepartureAlarmScheduler(
 
     override fun observeActivityTimings(): Flow<Map<String, ActivityTimelineOverride>> =
         sessionDataStore.observeActivityTimings()
+
+    override fun observeTrackedRoutes(): Flow<Map<String, TrackedRoute>> =
+        sessionDataStore.observeTrackedRoutes()
+
+    override suspend fun saveTrackedRoute(venueKey: String, route: TrackedRoute?) {
+        sessionDataStore.saveTrackedRoute(venueKey, route)
+    }
+
+    override suspend fun clearTrackedRoutes() {
+        sessionDataStore.clearTrackedRoutes()
+    }
 
     override fun observeContingencyUnderControlIds(): Flow<Set<String>> =
         sessionDataStore.observeContingencyUnderControlIds()
@@ -117,9 +139,8 @@ class DepartureAlarmScheduler(
         val previousMap = sessionDataStore.loadScheduledDepartures()
         val cachedRoutes = sessionDataStore.loadActivityRoutes().toMutableMap()
         val timingOverrides = sessionDataStore.loadActivityTimings()
+        val trackedRoutes = sessionDataStore.loadTrackedRoutes()
         val nextMap = linkedMapOf<String, ScheduledDeparture>()
-
-        val origin = resolveOrigin(settings)
 
         // Include ALL upcoming activities with an eventTime (even manual-address gigs without map pins)
         val candidates = activities.filter { act ->
@@ -161,65 +182,46 @@ class DepartureAlarmScheduler(
             }
 
             val hoursUntilEvent = (eventStartMillis - nowMillis) / (1000.0 * 3600.0)
-            val override = timingOverrides[act.id]
-
-            val resolvedRoute: CachedActivityRoute? = if (destLat != null && destLng != null) {
-                val existingCached = cachedRoutes[act.id]?.takeIf {
-                    it.matchesCoordinates(origin.latitude, origin.longitude, destLat, destLng)
-                }
-                when {
-                    !forceRecalculateRoutes && existingCached != null && existingCached.fromOsrm -> existingCached
-                    else -> {
-                        val osrm = mapsAndLocationPort.computeRouteEstimate(
-                            origin = origin,
-                            destination = GeoPoint(destLat, destLng),
-                        ).getOrNull()
-                        if (osrm != null) {
-                            val fresh = CachedActivityRoute(
-                                activityId = act.id,
-                                originLat = origin.latitude,
-                                originLng = origin.longitude,
-                                destLat = destLat,
-                                destLng = destLng,
-                                travelMinutes = osrm.travelMinutes,
-                                distanceKm = osrm.distanceKm,
-                                fromOsrm = true,
-                            )
-                            cachedRoutes[act.id] = fresh
-                            routesChanged = true
-                            fresh
-                        } else {
-                            existingCached
-                        }
-                    }
-                }
-            } else {
-                null
+            val resolvedRoute = routeResolver.resolve(
+                target = act,
+                activities = activities,
+                settings = settings,
+                overrides = timingOverrides,
+                cached = cachedRoutes[act.id],
+                forceRefresh = forceRecalculateRoutes,
+                trackedRoutes = trackedRoutes,
+            )
+            val plannedTiming = resolvedRoute.timingOverride(timingOverrides[act.id])
+            // Offline estimates are saved too, so screens never show an outdated origin.
+            // They are not reused: the next sync asks for an online one again.
+            if (resolvedRoute != null && cachedRoutes[act.id] != resolvedRoute) {
+                cachedRoutes[act.id] = resolvedRoute
+                routesChanged = true
             }
 
-            val routeTravelMinutes: Int? = if (destLat != null && destLng != null) {
-                resolvedRoute?.travelMinutes ?: DepartureTimeCalculator.estimateOfflineTravelMinutes(
-                    origin.latitude,
-                    origin.longitude,
-                    destLat,
-                    destLng,
-                )
-            } else {
-                null
-            }
-            val isOsrmEstimated = resolvedRoute?.fromOsrm == true
+            val learnedMinutes = com.example.journey.JourneyStore.mean(context, act.ownerId,
+                com.example.journey.JourneyStore.route(act, settings, resolvedRoute))
+            val routeTravelMinutes: Int? = resolvedRoute?.effectiveDriveMinutes
+            val isOsrmEstimated = learnedMinutes == null && resolvedRoute?.fromOsrm == true
+            val override = plannedTiming.withLearnedDrive(learnedMinutes, timingOverrides[act.id])
             val distanceKm = resolvedRoute?.distanceKm
+            val isChained = resolvedRoute?.originKind == RouteOriginKind.PREVIOUS_EVENT
 
             val schedule = DepartureTimeCalculator.calculateFromTimeline(
                 eventDate = act.eventDate,
                 eventTime = eventTime,
-                travelMinutes = routeTravelMinutes,
+                travelMinutes = learnedMinutes ?: routeTravelMinutes,
                 settings = settings,
                 override = override,
             )
 
-            val prepareAtMillis = schedule.prepareAt.atZone(SANTO_DOMINGO_ZONE).toInstant().toEpochMilli()
             val leaveAtMillis = schedule.leaveAt.atZone(SANTO_DOMINGO_ZONE).toInstant().toEpochMilli()
+            // Leaving from the previous event leaves nothing to prepare at home.
+            val prepareAtMillis = if (isChained) {
+                leaveAtMillis
+            } else {
+                schedule.prepareAt.atZone(SANTO_DOMINGO_ZONE).toInstant().toEpochMilli()
+            }
             val (contingencyAtMillis, contingencyFinalAtMillis) = computeContingencyTimestamps(
                 eventStartMillis = eventStartMillis,
                 contingencyEnabled = settings.contingencyEnabled,
@@ -231,6 +233,8 @@ class DepartureAlarmScheduler(
                 previous.eventDate != act.eventDate ||
                 previous.eventTime != eventTime ||
                 previous.venueName != act.venueName ||
+                previous.originKind != resolvedRoute?.originKind ||
+                previous.originVenueName != resolvedRoute?.originVenueName ||
                 DepartureTimeCalculator.shouldReschedule(previous.leaveAtEpochMillis, leaveAtMillis) ||
                 DepartureTimeCalculator.shouldReschedule(previous.prepareAtEpochMillis, prepareAtMillis) ||
                 previous.contingencyAtEpochMillis != contingencyAtMillis ||
@@ -242,6 +246,7 @@ class DepartureAlarmScheduler(
 
             var armedNow = previous?.alarmsScheduled == true && within24h
             val baseEntry = ScheduledDeparture(
+                journeyDestination = com.example.journey.JourneyStore.destination(act),
                 activityId = act.id,
                 venueName = act.venueName,
                 supplierName = act.supplierName,
@@ -259,6 +264,14 @@ class DepartureAlarmScheduler(
                 alarmsScheduled = armedNow,
                 contingencyAtEpochMillis = contingencyAtMillis,
                 contingencyFinalAtEpochMillis = contingencyFinalAtMillis,
+                originKind = resolvedRoute?.originKind,
+                originVenueName = resolvedRoute?.originVenueName,
+                originLatitude = resolvedRoute?.originLat,
+                originLongitude = resolvedRoute?.originLng,
+                shortfallMinutes = resolvedRoute?.shortfallMinutes ?: 0,
+                unpinnedPreviousVenueName = resolvedRoute?.unpinnedPreviousVenueName,
+                isTrackedDrive = learnedMinutes == null && resolvedRoute?.trackedDriveMinutes != null,
+                latestLeaveAtEpochMillis = latestLeaveMillis(resolvedRoute, leaveAtMillis, override, settings),
             )
 
             // Schedule platform alarms for gigs within T-24h (and re-schedule on >=5 min shifts)
@@ -305,6 +318,32 @@ class DepartureAlarmScheduler(
         }
         sessionDataStore.saveScheduledDepartures(nextMap)
         scheduleNextDailySummary(nowZoned)
+
+        // Runs last: alarm receivers check the saved departures, so slow requests for events
+        // beyond the alarm horizon must not delay that save.
+        var farRoutesChanged = false
+        for (act in activities) {
+            if (!act.eventDate.isAfter(horizonDate)) continue
+            if (!EventRouteResolver.needsOriginRefresh(act, activities, cachedRoutes[act.id], trackedRoutes)) {
+                continue
+            }
+            val route = routeResolver.resolve(
+                target = act,
+                activities = activities,
+                settings = settings,
+                overrides = timingOverrides,
+                cached = cachedRoutes[act.id],
+                forceRefresh = false,
+                trackedRoutes = trackedRoutes,
+            ) ?: continue
+            if (cachedRoutes[act.id] != route) {
+                cachedRoutes[act.id] = route
+                farRoutesChanged = true
+            }
+        }
+        if (farRoutesChanged) {
+            sessionDataStore.saveActivityRoutes(cachedRoutes)
+        }
     }
 
     override suspend fun cancelForActivity(activityId: String) {
@@ -405,7 +444,7 @@ class DepartureAlarmScheduler(
             contingencyEnabled = depPrefs.contingencyEnabled,
             contingencyLeadMinutes = depPrefs.contingencyLeadMinutes,
         )
-        val override = sessionDataStore.loadActivityTimings()[activityId]
+        val dayOverride = sessionDataStore.loadActivityTimings()[activityId]
         val isUnderControl = activityId in sessionDataStore.loadContingencyUnderControlIds()
 
         val nowZoned = ZonedDateTime.now(SANTO_DOMINGO_ZONE)
@@ -418,66 +457,61 @@ class DepartureAlarmScheduler(
             return
         }
 
-        val origin = resolveOrigin(settings)
+        // The origin was chosen by the last full sync; this refresh only measures it again.
+        val storedOriginLat = entry.originLatitude
+        val storedOriginLng = entry.originLongitude
+        val origin = if (entry.isChained && storedOriginLat != null && storedOriginLng != null) {
+            GeoPoint(storedOriginLat, storedOriginLng)
+        } else {
+            resolveOrigin(settings)
+        }
         val destLat = entry.latitude
         val destLng = entry.longitude
 
         val resolvedRoute = if (destLat != null && destLng != null) {
             val cachedRoutes = sessionDataStore.loadActivityRoutes().toMutableMap()
-            val existingCached = cachedRoutes[activityId]?.takeIf {
-                it.fromOsrm && it.matchesCoordinates(origin.latitude, origin.longitude, destLat, destLng)
+            val measured = routeResolver
+                .measure(activityId, origin, GeoPoint(destLat, destLng), cachedRoutes[activityId])
+                .copy(
+                    originKind = entry.originKind,
+                    originVenueName = entry.originVenueName,
+                    shortfallMinutes = entry.shortfallMinutes,
+                    unpinnedPreviousVenueName = entry.unpinnedPreviousVenueName,
+                )
+            if (cachedRoutes[activityId] != measured) {
+                cachedRoutes[activityId] = measured
+                sessionDataStore.saveActivityRoutes(cachedRoutes)
             }
-            if (existingCached != null) {
-                existingCached
-            } else {
-                val osrm = mapsAndLocationPort.computeRouteEstimate(
-                    origin = origin,
-                    destination = GeoPoint(destLat, destLng),
-                ).getOrNull()
-                if (osrm != null) {
-                    val fresh = CachedActivityRoute(
-                        activityId = activityId,
-                        originLat = origin.latitude,
-                        originLng = origin.longitude,
-                        destLat = destLat,
-                        destLng = destLng,
-                        travelMinutes = osrm.travelMinutes,
-                        distanceKm = osrm.distanceKm,
-                        fromOsrm = true,
-                    )
-                    cachedRoutes[activityId] = fresh
-                    sessionDataStore.saveActivityRoutes(cachedRoutes)
-                    fresh
-                } else {
-                    null
-                }
-            }
+            measured
         } else {
             null
         }
 
-        val routeTravelMinutes: Int? = if (destLat != null && destLng != null) {
-            resolvedRoute?.travelMinutes ?: DepartureTimeCalculator.estimateOfflineTravelMinutes(
-                origin.latitude,
-                origin.longitude,
-                destLat,
-                destLng,
-            )
-        } else {
-            null
+        val savedRoute = resolvedRoute?.withTracked(
+            TrackedRoutes.find(sessionDataStore.loadTrackedRoutes(), entry.venueName)
+        )
+        val learnedMinutes = sessionDataStore.currentUserId()?.let { owner ->
+            if (entry.journeyDestination.isBlank()) null else com.example.journey.JourneyStore.mean(context, owner,
+                com.example.journey.JourneyStore.route(origin.latitude, origin.longitude, entry.journeyDestination))
         }
-        val isOsrm = resolvedRoute?.fromOsrm == true
+        val override = savedRoute.timingOverride(dayOverride).withLearnedDrive(learnedMinutes, dayOverride)
+        val routeTravelMinutes: Int? = savedRoute?.effectiveDriveMinutes
+        val isOsrm = learnedMinutes == null && resolvedRoute?.fromOsrm == true
         val distanceKm = resolvedRoute?.distanceKm ?: entry.distanceKm
 
         val schedule = DepartureTimeCalculator.calculateFromTimeline(
             eventDate = entry.eventDate,
             eventTime = entry.eventTime,
-            travelMinutes = routeTravelMinutes,
+            travelMinutes = learnedMinutes ?: routeTravelMinutes,
             settings = settings,
             override = override,
         )
-        val newPrepareMillis = schedule.prepareAt.atZone(SANTO_DOMINGO_ZONE).toInstant().toEpochMilli()
         val newLeaveMillis = schedule.leaveAt.atZone(SANTO_DOMINGO_ZONE).toInstant().toEpochMilli()
+        val newPrepareMillis = if (entry.isChained) {
+            newLeaveMillis
+        } else {
+            schedule.prepareAt.atZone(SANTO_DOMINGO_ZONE).toInstant().toEpochMilli()
+        }
         val (contingencyAtMillis, contingencyFinalAtMillis) = computeContingencyTimestamps(
             eventStartMillis = eventStartMillis,
             contingencyEnabled = settings.contingencyEnabled,
@@ -491,6 +525,8 @@ class DepartureAlarmScheduler(
             leaveAtEpochMillis = newLeaveMillis,
             estimatedArrivalTime = schedule.estimatedArrivalAt.toLocalTime(),
             isOsrmEstimated = isOsrm,
+            isTrackedDrive = learnedMinutes == null && savedRoute?.trackedDriveMinutes != null,
+            latestLeaveAtEpochMillis = latestLeaveMillis(savedRoute, newLeaveMillis, override, settings),
             contingencyAtEpochMillis = contingencyAtMillis,
             contingencyFinalAtEpochMillis = contingencyFinalAtMillis,
         )
@@ -573,6 +609,18 @@ class DepartureAlarmScheduler(
         }
     }
 
+    /** Only a tracked route has a meaningful latest departure: the one without the margin. */
+    private fun latestLeaveMillis(
+        route: CachedActivityRoute?,
+        leaveAtMillis: Long,
+        override: ActivityTimelineOverride?,
+        settings: LabSettings,
+    ): Long? {
+        if (route?.trackedMarginMinutes == null) return null
+        val margin = override?.travelBufferMinutes ?: settings.travelBufferMinutes
+        return leaveAtMillis + TimeUnit.MINUTES.toMillis(margin.coerceIn(0, 180).toLong())
+    }
+
     private fun computeContingencyTimestamps(
         eventStartMillis: Long,
         contingencyEnabled: Boolean,
@@ -591,14 +639,13 @@ class DepartureAlarmScheduler(
 
     private suspend fun resolveOrigin(settings: LabSettings): GeoPoint {
         val current = runCatching { mapsAndLocationPort.getLastKnownOrCurrentLocation() }.getOrNull()
-        if (current != null) return current
-        if (settings.homeLatitude != null && settings.homeLongitude != null) {
-            return GeoPoint(settings.homeLatitude, settings.homeLongitude)
-        }
-        return GeoPoint(
-            DepartureTimeCalculator.DEFAULT_BAVARO_LAT,
-            DepartureTimeCalculator.DEFAULT_BAVARO_LNG,
+        val origin = EventChainPlanner.fallbackOrigin(
+            homeLatitude = settings.homeLatitude,
+            homeLongitude = settings.homeLongitude,
+            currentLatitude = current?.latitude,
+            currentLongitude = current?.longitude,
         )
+        return GeoPoint(origin.latitude, origin.longitude)
     }
 
     private fun schedulePlatformAlarmsFor(
@@ -615,7 +662,11 @@ class DepartureAlarmScheduler(
         )
         val arrivalLabel = DominicanFormatter.formatTime24(entry.estimatedArrivalTime)
 
-        if (prepareDelay > 0L) {
+        if (entry.isChained) {
+            // Drop any home preparation alarm armed before this event became chained.
+            cancelDepartureAlarmsOnly(entry.activityId)
+        }
+        if (prepareDelay > 0L && !entry.isChained) {
             scheduleSingleAlarm(
                 activityId = entry.activityId,
                 alarmType = ALARM_TYPE_PREPARE,

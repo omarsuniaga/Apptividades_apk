@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -70,6 +74,8 @@ fun LiveStageCard(
     onQuickMessage: (SupplierMessagePreset?) -> Unit,
     onToggleUnderControl: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    chainedFromVenue: String? = null,
+    routeKey: String = "",
 ) {
     val colors = ApptividadesThemeDefaults.colors
     val context = LocalContext.current
@@ -123,7 +129,15 @@ fun LiveStageCard(
         DominicanFormatter.formatTime12h(it)
     }.orEmpty()
 
-    val nextMilestoneLine = when (snapshot.nextMilestoneKind) {
+    val isBeforeLeaving = snapshot.nextMilestoneKind == LiveMilestoneKind.PREPARE ||
+        snapshot.nextMilestoneKind == LiveMilestoneKind.LEAVE
+    val nextMilestoneLine = if (chainedFromVenue != null && isBeforeLeaving) {
+        stringResource(
+            R.string.route_next_leave_from_venue,
+            chainedFromVenue,
+            DominicanFormatter.formatTime12h(timeline.leaveAt.toLocalTime()),
+        )
+    } else when (snapshot.nextMilestoneKind) {
         LiveMilestoneKind.PREPARE -> stringResource(R.string.live_stage_next_prepare, nextMilestoneTime)
         LiveMilestoneKind.LEAVE -> stringResource(R.string.live_stage_next_leave, nextMilestoneTime)
         LiveMilestoneKind.ARRIVE -> stringResource(R.string.live_stage_next_arrive, nextMilestoneTime)
@@ -317,6 +331,34 @@ fun LiveStageCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
+            val trip = com.example.journey.JourneyStore.read(context, activity.ownerId, activity.id)
+            val trackingPermission = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions(),
+            ) {
+                val current = com.example.journey.JourneyStore.read(context, activity.ownerId, activity.id)
+                if (current.start > 0 && current.end == 0L) {
+                    com.example.journey.TripActions.startTracking(context, activity.ownerId, activity.id,
+                        com.example.journey.JourneyStore.destination(activity), activity.latitude, activity.longitude)
+                }
+            }
+            if (trip.end == 0L && phase != LiveStagePhase.COMPLETED) {
+                Button(onClick = {
+                    val askForLocation = trip.start == 0L && activity.hasCoordinates &&
+                        !com.example.journey.TripActions.hasPreciseLocation(context)
+                    com.example.journey.TripActions.mark(context, activity.ownerId, activity.id, routeKey,
+                        com.example.journey.JourneyStore.destination(activity), activity.latitude, activity.longitude,
+                        arrive = trip.start > 0)
+                    // The departure time is already saved: the answer only decides whether GPS follows it.
+                    if (askForLocation) {
+                        trackingPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION))
+                    }
+                }) { Text(if (trip.start == 0L) "Ya salí" else "Ya llegué") }
+            }
+            if (trip.start > 0 && trip.end == 0L) {
+                val elapsed = ((System.currentTimeMillis() - trip.start) / 60000).coerceAtLeast(0)
+                Text("${elapsed} min de viaje · ${com.example.journey.TripActions.status(snapshot, trip)}")
+            }
             // Primary 1-tap actions: Smart WhatsApp + Maps + Waze
             Row(
                 modifier = Modifier.fillMaxWidth(),

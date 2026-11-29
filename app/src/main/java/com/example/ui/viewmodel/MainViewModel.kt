@@ -1,8 +1,19 @@
 package com.example.ui.viewmodel
 
+import com.example.domain.model.performanceMinutes
+import com.example.domain.rules.ShortcutAction
+import com.example.domain.rules.ShortcutRanker
+import com.example.domain.rules.ShortcutPrefs
+import com.example.domain.rules.ShortcutKind
+import com.example.domain.rules.ShortcutChoices
+import com.example.data.port.ShortcutPort
+import com.example.data.port.GigRequestPort
+import com.example.domain.rules.TrackedRoute
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.EventRouteResolver
+import com.example.domain.rules.EventChainPlanner
 import com.example.data.local.LoginHistoryStore
 import com.example.data.port.AccountDeletionPort
 import com.example.data.port.ActivityFinancePort
@@ -116,6 +127,8 @@ data class AppDataState(
     val scheduledDepartures: Map<String, ScheduledDeparture> = emptyMap(),
     val activityRoutes: Map<String, CachedActivityRoute> = emptyMap(),
     val activityTimings: Map<String, ActivityTimelineOverride> = emptyMap(),
+    val trackedRoutes: Map<String, TrackedRoute> = emptyMap(),
+    val shortcutPrefs: Map<ShortcutKind, ShortcutPrefs> = emptyMap(),
     val activityFinancialRecords: Map<String, ActivityFinancialRecord> = emptyMap(),
     val contingencyUnderControlIds: Set<String> = emptySet(),
     val privacyPreferences: PrivacyPreferences = PrivacyPreferences(),
@@ -178,6 +191,20 @@ data class AppDataState(
             defaultCurrency = settings.defaultCurrency,
             convertMixedCurrencies = privacyPreferences.convertMixedCurrencies,
             defaultUsdToDopRate = privacyPreferences.defaultUsdToDopRate,
+        )
+    }
+
+    val supplierChoices: ShortcutChoices by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ShortcutRanker.choose(
+            ShortcutRanker.supplierUsage(activities, today),
+            shortcutPrefs[ShortcutKind.SUPPLIER] ?: ShortcutPrefs(),
+        )
+    }
+
+    val typeChoices: ShortcutChoices by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ShortcutRanker.choose(
+            ShortcutRanker.typeUsage(activities, today),
+            shortcutPrefs[ShortcutKind.EVENT_TYPE] ?: ShortcutPrefs(),
         )
     }
 
@@ -269,6 +296,8 @@ class MainViewModel(
     private val accountDeletionPort: AccountDeletionPort? = null,
     private val widgetSyncPort: WidgetSyncPort? = null,
     private val groqAiPort: GroqAiPort? = null,
+    private val gigRequestPort: GigRequestPort? = null,
+    private val shortcutPort: ShortcutPort? = null,
     private val todayProvider: () -> LocalDate = { DominicanFormatter.todaySantoDomingo() },
 ) : ViewModel() {
 
@@ -294,6 +323,14 @@ class MainViewModel(
 
     init {
         viewModelScope.launch {
+            com.example.journey.JourneyStore.completed.collect { completion ->
+                if (completion != null && completion.first == currentOwnerId()) {
+                    val state = _dataState.value
+                    if (state.activities.isNotEmpty()) syncDeparturesInternal(state.activities, state.settings, false)
+                }
+            }
+        }
+        viewModelScope.launch {
             authRepository.restoreSession()
         }
         viewModelScope.launch {
@@ -307,11 +344,23 @@ class MainViewModel(
         viewModelScope.launch {
             departureAlarmPort.observeActivityRoutes().collect { routes ->
                 _dataState.update { it.copy(activityRoutes = routes) }
+                if (currentOwnerId() != null) pushWidgetUpdate()
             }
         }
         viewModelScope.launch {
             departureAlarmPort.observeActivityTimings().collect { timings ->
                 _dataState.update { it.copy(activityTimings = timings) }
+                if (currentOwnerId() != null) pushWidgetUpdate()
+            }
+        }
+        viewModelScope.launch {
+            shortcutPort?.observeShortcuts()?.collect { shortcuts ->
+                _dataState.update { it.copy(shortcutPrefs = shortcuts) }
+            }
+        }
+        viewModelScope.launch {
+            departureAlarmPort.observeTrackedRoutes().collect { routes ->
+                _dataState.update { it.copy(trackedRoutes = routes) }
             }
         }
         viewModelScope.launch {
@@ -692,9 +741,13 @@ class MainViewModel(
             }
             runCatching { departureAlarmPort.cancelAllScheduledAlarms() }
             runCatching { offlineCachePort?.clearForOwner(ownerId) }
+            runCatching { widgetSyncPort?.clearJourneyHistory(ownerId) }
             runCatching { activityFinancePort?.clearAll() }
             runCatching { brandProfilePort?.clearBrandProfile() }
             runCatching { groqAiPort?.clearApiKey() }
+            runCatching { departureAlarmPort.clearTrackedRoutes() }
+            runCatching { gigRequestPort?.clearGigRequests() }
+            runCatching { shortcutPort?.clearShortcuts() }
             runCatching { loginHistoryRepository?.clearHistory() }
             runCatching { widgetSyncPort?.clearNextGigWidget() }
             authRepository.signOut()
@@ -707,6 +760,7 @@ class MainViewModel(
         val state = _dataState.value
         runCatching {
             widgetSyncPort?.updateNextGigWidget(
+                settings = state.settings, routes = state.activityRoutes, timings = state.activityTimings,
                 activities = state.activities,
                 departures = state.scheduledDepartures,
                 today = state.today,
@@ -935,7 +989,9 @@ class MainViewModel(
         excludeActivityId = excludeActivityId,
         excludeSeriesId = excludeSeriesId,
         candidateEventMinutes = candidateEventMinutes,
-        activityEventMinutesProvider = { _dataState.value.activityTimings[it.id]?.eventMinutes },
+        activityEventMinutesProvider = {
+            _dataState.value.activityTimings[it.id].performanceMinutes(_dataState.value.settings)
+        },
     )
 
     fun setContingencyUnderControl(activityId: String, underControl: Boolean) {
@@ -961,6 +1017,30 @@ class MainViewModel(
         }?.phone
     }
 
+    fun changeShortcut(kind: ShortcutKind, key: String, action: ShortcutAction) {
+        viewModelScope.launch {
+            shortcutPort?.updateShortcuts(kind) { prefs ->
+                when (action) {
+                    ShortcutAction.PIN -> prefs.pin(key)
+                    ShortcutAction.UNPIN -> prefs.unpin(key)
+                    ShortcutAction.REMOVE -> prefs.hide(key)
+                }
+            }
+        }
+    }
+
+    /** What was just saved stays at hand, even with a single gig in the future. */
+    private suspend fun rememberUsedShortcuts(draft: ActivityDraft) {
+        val now = System.currentTimeMillis()
+        shortcutPort?.updateShortcuts(ShortcutKind.SUPPLIER) { prefs ->
+            val names = _dataState.value.activities.map { it.supplierName } + draft.supplierName
+            prefs.used(NameNormalizer.buildSupplierResolution(names).canonicalKey(draft.supplierName), now)
+        }
+        shortcutPort?.updateShortcuts(ShortcutKind.EVENT_TYPE) {
+            it.used(NameNormalizer.normalizeKey(draft.typeLabel), now)
+        }
+    }
+
     // Activity CRUD
     fun saveNewActivity(
         draft: ActivityDraft,
@@ -980,6 +1060,7 @@ class MainViewModel(
             }
             _dataState.update { it.copy(isMutating = false) }
             createdIdsResult.onSuccess { createdIds ->
+                runCatching { rememberUsedShortcuts(draft) }
                 if (cachedRoute != null && draft.latitude != null && draft.longitude != null) {
                     createdIds.forEach { newId ->
                         departureAlarmPort.saveCachedRouteForActivity(
@@ -1037,6 +1118,7 @@ class MainViewModel(
             }
             _dataState.update { it.copy(isMutating = false) }
             updatedIdsResult.onSuccess { updatedIds ->
+                runCatching { rememberUsedShortcuts(draft) }
                 if (cachedRoute != null && draft.latitude != null && draft.longitude != null) {
                     updatedIds.forEach { id ->
                         departureAlarmPort.saveCachedRouteForActivity(
@@ -1055,6 +1137,27 @@ class MainViewModel(
                 refreshAll(ownerId)
             }
             onResult(updatedIdsResult.map { Unit })
+        }
+    }
+
+    fun saveTrackedRoute(venueKey: String, route: TrackedRoute?) {
+        viewModelScope.launch {
+            departureAlarmPort.saveTrackedRoute(venueKey, route)
+            val state = _dataState.value
+            syncDeparturesInternal(
+                activities = state.activities,
+                settings = state.settings,
+                forceRecalculateRoutes = false,
+            )
+            _dataState.update {
+                it.copy(
+                    snackbarMessage = if (route == null) {
+                        "Se quitó tu ruta. Se usa de nuevo el cálculo del mapa."
+                    } else {
+                        "Tu ruta quedó guardada y las alarmas se actualizaron."
+                    }
+                )
+            }
         }
     }
 
@@ -1468,58 +1571,36 @@ class MainViewModel(
         destLng: Double,
         existingActivityId: String? = null,
     ): CachedActivityRoute {
-        val settings = _dataState.value.settings
-        val origin = runCatching { mapsAndLocationPort.getLastKnownOrCurrentLocation() }.getOrNull()
-            ?: if (settings.homeLatitude != null && settings.homeLongitude != null) {
-                GeoPoint(settings.homeLatitude, settings.homeLongitude)
-            } else {
-                GeoPoint(
-                    DepartureTimeCalculator.DEFAULT_BAVARO_LAT,
-                    DepartureTimeCalculator.DEFAULT_BAVARO_LNG,
-                )
-            }
-
-        if (!existingActivityId.isNullOrBlank()) {
-            val cached = _dataState.value.activityRoutes[existingActivityId]
-            if (cached != null && cached.fromOsrm && cached.matchesCoordinates(origin.latitude, origin.longitude, destLat, destLng)) {
-                return cached
-            }
+        val state = _dataState.value
+        val resolver = EventRouteResolver(mapsAndLocationPort)
+        val existing = state.activities.firstOrNull { it.id == existingActivityId }
+        if (existing != null) {
+            // The pin being edited may differ from the saved one.
+            resolver.resolve(
+                target = existing.copy(latitude = destLat, longitude = destLng),
+                activities = state.activities,
+                settings = state.settings,
+                overrides = state.activityTimings,
+                cached = state.activityRoutes[existing.id],
+                forceRefresh = false,
+                trackedRoutes = state.trackedRoutes,
+            )?.let { return it }
         }
 
-        val osrm = mapsAndLocationPort.computeRouteEstimate(
-            origin = origin,
+        // A new activity has no saved date or time yet, so it starts from home.
+        val current = runCatching { mapsAndLocationPort.getLastKnownOrCurrentLocation() }.getOrNull()
+        val origin = EventChainPlanner.fallbackOrigin(
+            homeLatitude = state.settings.homeLatitude,
+            homeLongitude = state.settings.homeLongitude,
+            currentLatitude = current?.latitude,
+            currentLongitude = current?.longitude,
+        )
+        return resolver.measure(
+            activityId = existingActivityId.orEmpty(),
+            origin = GeoPoint(origin.latitude, origin.longitude),
             destination = GeoPoint(destLat, destLng),
-        ).getOrNull()
-
-        return if (osrm != null) {
-            CachedActivityRoute(
-                activityId = existingActivityId.orEmpty(),
-                originLat = origin.latitude,
-                originLng = origin.longitude,
-                destLat = destLat,
-                destLng = destLng,
-                travelMinutes = osrm.travelMinutes,
-                distanceKm = osrm.distanceKm,
-                fromOsrm = true,
-            )
-        } else {
-            val offlineMin = DepartureTimeCalculator.estimateOfflineTravelMinutes(
-                originLat = origin.latitude,
-                originLng = origin.longitude,
-                destLat = destLat,
-                destLng = destLng,
-            )
-            CachedActivityRoute(
-                activityId = existingActivityId.orEmpty(),
-                originLat = origin.latitude,
-                originLng = origin.longitude,
-                destLat = destLat,
-                destLng = destLng,
-                travelMinutes = offlineMin,
-                distanceKm = null,
-                fromOsrm = false,
-            )
-        }
+            cached = null,
+        ).copy(originKind = origin.kind)
     }
 
     fun upsertVenue(venue: Venue, onResult: (Venue) -> Unit) {
@@ -1834,6 +1915,8 @@ class MainViewModel(
         private val accountDeletionPort: AccountDeletionPort? = null,
         private val widgetSyncPort: WidgetSyncPort? = null,
         private val groqAiPort: GroqAiPort? = null,
+        private val gigRequestPort: GigRequestPort? = null,
+        private val shortcutPort: ShortcutPort? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1855,6 +1938,8 @@ class MainViewModel(
                 accountDeletionPort = accountDeletionPort,
                 widgetSyncPort = widgetSyncPort,
                 groqAiPort = groqAiPort,
+                gigRequestPort = gigRequestPort,
+                shortcutPort = shortcutPort,
             ) as T
         }
     }

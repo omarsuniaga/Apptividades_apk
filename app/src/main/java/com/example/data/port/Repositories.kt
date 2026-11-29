@@ -1,5 +1,9 @@
 package com.example.data.port
 
+import com.example.domain.rules.ShortcutPrefs
+import com.example.domain.rules.ShortcutKind
+import com.example.domain.rules.GigRequest
+import com.example.domain.rules.TrackedRoute
 import com.example.domain.model.Activity
 import com.example.domain.model.ActivityDraft
 import com.example.domain.model.ActivityFinancialRecord
@@ -126,6 +130,10 @@ interface DepartureAlarmPort {
     fun canScheduleExactAlarms(): Boolean
     suspend fun saveCachedRouteForActivity(activityId: String, route: CachedActivityRoute)
     suspend fun saveActivityTimingOverride(activityId: String, override: ActivityTimelineOverride?) {}
+    fun observeTrackedRoutes(): Flow<Map<String, TrackedRoute>> =
+        kotlinx.coroutines.flow.flowOf(emptyMap())
+    suspend fun saveTrackedRoute(venueKey: String, route: TrackedRoute?) {}
+    suspend fun clearTrackedRoutes() {}
     suspend fun setContingencyUnderControl(activityId: String, underControl: Boolean) {}
     suspend fun syncUpcomingActivities(
         activities: List<Activity>,
@@ -263,13 +271,32 @@ interface AccountDeletionPort {
 
 interface WidgetSyncPort {
     fun updateNextGigWidget(
+        settings: com.example.domain.model.LabSettings,
+        routes: Map<String, com.example.domain.model.CachedActivityRoute>,
+        timings: Map<String, com.example.domain.model.ActivityTimelineOverride>,
         activities: List<Activity>,
         departures: Map<String, ScheduledDeparture>,
         today: LocalDate,
         venueDisplay: (String) -> String,
         supplierDisplay: (String) -> String,
     )
+    fun clearJourneyHistory(owner: String)
     fun clearNextGigWidget()
+}
+
+/** Gig requests read from WhatsApp, stored on the phone per account. */
+interface GigRequestPort {
+    fun observeGigRequests(): Flow<List<GigRequest>>
+    suspend fun saveGigRequest(request: GigRequest)
+    suspend fun deleteGigRequest(id: String)
+    suspend fun clearGigRequests()
+}
+
+/** The artist's pinned and removed shortcuts, stored on the phone per account. */
+interface ShortcutPort {
+    fun observeShortcuts(): Flow<Map<ShortcutKind, ShortcutPrefs>>
+    suspend fun updateShortcuts(kind: ShortcutKind, change: (ShortcutPrefs) -> ShortcutPrefs)
+    suspend fun clearShortcuts()
 }
 
 interface GroqAiPort {
@@ -290,6 +317,10 @@ interface GroqAiPort {
         conversation: List<AiChatMessage>,
         userPrompt: String,
     ): Result<GroqCompletionResult>
+
+    /** One deterministic call that must answer with a JSON object. */
+    suspend fun extractJson(systemPrompt: String, userContent: String): Result<String> =
+        Result.failure(UnsupportedOperationException("Extracción no disponible."))
 }
 
 

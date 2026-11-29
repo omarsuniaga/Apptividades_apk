@@ -1,5 +1,16 @@
 package com.example.data.local
 
+import com.example.data.port.ShortcutPort
+import com.example.domain.rules.ShortcutPrefs
+import com.example.domain.rules.ShortcutKind
+import com.example.data.port.GigRequestPort
+import com.example.domain.model.Currency
+import com.example.domain.model.GigCategory
+import com.example.domain.rules.GigRequestStatus
+import com.example.domain.rules.GigRequest
+import com.example.domain.rules.TrackedRoute
+import androidx.annotation.VisibleForTesting
+import kotlinx.coroutines.flow.onStart
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -18,6 +29,7 @@ import com.example.domain.model.ActivityTimelineOverride
 import com.example.domain.model.ArtistBrandProfile
 import com.example.domain.model.AuthSession
 import com.example.domain.model.CachedActivityRoute
+import com.example.domain.rules.RouteOriginKind
 import com.example.domain.model.GroqModelOption
 import com.example.domain.model.ScheduledDeparture
 import kotlinx.coroutines.flow.Flow
@@ -56,7 +68,7 @@ interface SessionStorage {
 class SessionDataStore(
     private val context: Context,
     private val tokenCipher: TokenCipher = AndroidKeystoreTokenCipher(),
-) : SessionStorage, PrivacyPreferencesPort, BrandProfilePort {
+) : SessionStorage, PrivacyPreferencesPort, BrandProfilePort, GigRequestPort, ShortcutPort {
 
     private object Keys {
         val USER_ID = stringPreferencesKey("auth_user_id")
@@ -98,6 +110,8 @@ class SessionDataStore(
         val GROQ_MODEL_ID = stringPreferencesKey("groq_model_id")
         val GROQ_ANONYMIZE_CLIENTS = booleanPreferencesKey("groq_anonymize_clients")
     }
+
+    suspend fun currentUserId(): String? = context.apptividadesDataStore.data.first()[Keys.USER_ID]
 
     override suspend fun loadSession(): AuthSession? {
         val prefs = context.apptividadesDataStore.data.first()
@@ -260,40 +274,98 @@ class SessionDataStore(
 
     data class StoredGroqPrefs(
         val hasEncryptedUserKey: Boolean = false,
+        val keyNeedsReentry: Boolean = false,
         val maskedKeyPreview: String? = null,
         val selectedModel: GroqModelOption = GroqModelOption.GPT_OSS_120B,
         val anonymizeClientNames: Boolean = false,
     )
 
-    fun observeGroqPrefs(): Flow<StoredGroqPrefs> =
-        context.apptividadesDataStore.data.map { prefs ->
-            val enc = prefs[Keys.GROQ_API_KEY_ENC]
-            StoredGroqPrefs(
-                hasEncryptedUserKey = !enc.isNullOrBlank(),
-                maskedKeyPreview = prefs[Keys.GROQ_API_KEY_MASKED]?.takeIf { it.isNotBlank() },
-                selectedModel = GroqModelOption.fromId(prefs[Keys.GROQ_MODEL_ID]),
-                anonymizeClientNames = prefs[Keys.GROQ_ANONYMIZE_CLIENTS] ?: false,
-            )
-        }
+    /*
+     * The Groq key belongs to the signed-in account. Keys saved before accounts were
+     * separated live under the unscoped names and are moved to the first account that reads them.
+     */
+    private fun groqKeyName(userId: String) = stringPreferencesKey("groq_api_key_encrypted_$userId")
 
-    suspend fun loadDecryptedGroqApiKey(): String? {
-        val prefs = context.apptividadesDataStore.data.first()
-        val raw = prefs[Keys.GROQ_API_KEY_ENC] ?: return null
-        return tokenCipher.decrypt(raw)?.trim()?.takeIf { it.isNotEmpty() }
+    private fun groqMaskName(userId: String) = stringPreferencesKey("groq_api_key_masked_$userId")
+
+    private suspend fun adoptLegacyGroqKey() {
+        val current = context.apptividadesDataStore.data.first()
+        if (current[Keys.USER_ID] == null || current[Keys.GROQ_API_KEY_ENC] == null) return
+        context.apptividadesDataStore.edit { prefs ->
+            val userId = prefs[Keys.USER_ID] ?: return@edit
+            val legacy = prefs[Keys.GROQ_API_KEY_ENC] ?: return@edit
+            if (prefs[groqKeyName(userId)] == null) {
+                prefs[groqKeyName(userId)] = legacy
+                prefs[Keys.GROQ_API_KEY_MASKED]?.let { prefs[groqMaskName(userId)] = it }
+            }
+            prefs.remove(Keys.GROQ_API_KEY_ENC)
+            prefs.remove(Keys.GROQ_API_KEY_MASKED)
+        }
     }
 
+    /** Null unless the stored value is really encrypted and can be decrypted on this device. */
+    private fun readGroqKey(stored: String): String? =
+        stored.takeIf { tokenCipher.isEncrypted(it) }
+            ?.let { tokenCipher.decrypt(it) }
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    fun observeGroqPrefs(): Flow<StoredGroqPrefs> =
+        context.apptividadesDataStore.data
+            .onStart { adoptLegacyGroqKey() }
+            .map { prefs ->
+                val userId = prefs[Keys.USER_ID]
+                // The unscoped fallback covers a sign-in that happens while this flow is collected.
+                val stored = userId?.let { prefs[groqKeyName(it)] ?: prefs[Keys.GROQ_API_KEY_ENC] }
+                val readable = stored != null && readGroqKey(stored) != null
+                val mask = userId?.let { prefs[groqMaskName(it)] ?: prefs[Keys.GROQ_API_KEY_MASKED] }
+                StoredGroqPrefs(
+                    hasEncryptedUserKey = readable,
+                    keyNeedsReentry = stored != null && !readable,
+                    maskedKeyPreview = mask?.takeIf { readable && it.isNotBlank() },
+                    selectedModel = GroqModelOption.fromId(prefs[Keys.GROQ_MODEL_ID]),
+                    anonymizeClientNames = prefs[Keys.GROQ_ANONYMIZE_CLIENTS] ?: false,
+                )
+            }
+
+    suspend fun loadDecryptedGroqApiKey(): String? {
+        adoptLegacyGroqKey()
+        val prefs = context.apptividadesDataStore.data.first()
+        val userId = prefs[Keys.USER_ID] ?: return null
+        return prefs[groqKeyName(userId)]?.let(::readGroqKey)
+    }
+
+    /** Fails, storing nothing, without a signed-in account or when encryption does not work. */
     suspend fun saveEncryptedGroqApiKey(rawKey: String, maskedPreview: String) {
         val encrypted = tokenCipher.encrypt(rawKey.trim())
+        check(tokenCipher.isEncrypted(encrypted)) {
+            "No pudimos cifrar la clave en este teléfono, así que no se guardó."
+        }
         context.apptividadesDataStore.edit { prefs ->
-            prefs[Keys.GROQ_API_KEY_ENC] = encrypted
-            prefs[Keys.GROQ_API_KEY_MASKED] = maskedPreview
+            val userId = checkNotNull(prefs[Keys.USER_ID]) { "Inicia sesión para guardar tu clave." }
+            prefs[groqKeyName(userId)] = encrypted
+            prefs[groqMaskName(userId)] = maskedPreview
+            prefs.remove(Keys.GROQ_API_KEY_ENC)
+            prefs.remove(Keys.GROQ_API_KEY_MASKED)
         }
     }
 
     suspend fun clearGroqApiKey() {
         context.apptividadesDataStore.edit { prefs ->
+            prefs[Keys.USER_ID]?.let { userId ->
+                prefs.remove(groqKeyName(userId))
+                prefs.remove(groqMaskName(userId))
+            }
             prefs.remove(Keys.GROQ_API_KEY_ENC)
             prefs.remove(Keys.GROQ_API_KEY_MASKED)
+        }
+    }
+
+    @VisibleForTesting
+    internal suspend fun writeLegacyGroqKeyForTest(stored: String, maskedPreview: String) {
+        context.apptividadesDataStore.edit { prefs ->
+            prefs[Keys.GROQ_API_KEY_ENC] = stored
+            prefs[Keys.GROQ_API_KEY_MASKED] = maskedPreview
         }
     }
 
@@ -372,11 +444,20 @@ class SessionDataStore(
                     put("leaveAtEpochMillis", item.leaveAtEpochMillis)
                     put("estimatedArrivalTime", item.estimatedArrivalTime.toString())
                     put("isOsrmEstimated", item.isOsrmEstimated)
+                    put("journeyDestination", item.journeyDestination)
                     put("alarmsScheduled", item.alarmsScheduled)
                     item.supplierName?.let { put("supplierName", it) }
                     item.description?.let { put("description", it) }
                     item.contingencyAtEpochMillis?.let { put("contingencyAtEpochMillis", it) }
                     item.contingencyFinalAtEpochMillis?.let { put("contingencyFinalAtEpochMillis", it) }
+                    item.originKind?.let { put("originKind", it.name) }
+                    item.originVenueName?.let { put("originVenueName", it) }
+                    item.originLatitude?.let { put("originLatitude", it) }
+                    item.originLongitude?.let { put("originLongitude", it) }
+                    put("shortfallMinutes", item.shortfallMinutes)
+                    item.unpinnedPreviousVenueName?.let { put("unpinnedPreviousVenueName", it) }
+                    put("isTrackedDrive", item.isTrackedDrive)
+                    item.latestLeaveAtEpochMillis?.let { put("latestLeaveAtEpochMillis", it) }
                 }
             )
         }
@@ -406,6 +487,14 @@ class SessionDataStore(
                     put("travelMinutes", item.travelMinutes)
                     if (item.distanceKm != null) put("distanceKm", item.distanceKm)
                     put("fromOsrm", item.fromOsrm)
+                    item.originKind?.let { put("originKind", it.name) }
+                    item.originVenueName?.let { put("originVenueName", it) }
+                    put("shortfallMinutes", item.shortfallMinutes)
+                    item.unpinnedPreviousVenueName?.let { put("unpinnedPreviousVenueName", it) }
+                    item.trackedDriveMinutes?.let { put("trackedDriveMinutes", it) }
+                    item.trackedWalkMinutes?.let { put("trackedWalkMinutes", it) }
+                    item.trackedSetupMinutes?.let { put("trackedSetupMinutes", it) }
+                    item.trackedMarginMinutes?.let { put("trackedMarginMinutes", it) }
                 }
             )
         }
@@ -454,6 +543,8 @@ class SessionDataStore(
                     item.setupMinutes?.let { put("setupMinutes", it) }
                     item.preStartMarginMinutes?.let { put("preStartMarginMinutes", it) }
                     item.eventMinutes?.let { put("eventMinutes", it) }
+                    item.setCount?.let { put("setCount", it) }
+                    item.setBreakMinutes?.let { put("setBreakMinutes", it) }
                     item.teardownMinutes?.let { put("teardownMinutes", it) }
                     item.internalTransferOutMinutes?.let { put("internalTransferOutMinutes", it) }
                 }
@@ -573,17 +664,225 @@ class SessionDataStore(
                     prepareAtEpochMillis = obj.getLong("prepareAtEpochMillis"),
                     leaveAtEpochMillis = obj.getLong("leaveAtEpochMillis"),
                     estimatedArrivalTime = LocalTime.parse(obj.getString("estimatedArrivalTime")),
+                    journeyDestination = obj.optString("journeyDestination", ""),
                     isOsrmEstimated = obj.optBoolean("isOsrmEstimated", false),
                     alarmsScheduled = obj.optBoolean("alarmsScheduled", false),
                     supplierName = supplierName,
                     description = description,
                     contingencyAtEpochMillis = contingencyAt,
                     contingencyFinalAtEpochMillis = contingencyFinalAt,
+                    originKind = obj.optRouteOriginKind(),
+                    originVenueName = obj.optTextOrNull("originVenueName"),
+                    originLatitude = obj.optDouble("originLatitude", Double.NaN).takeIf { !it.isNaN() },
+                    originLongitude = obj.optDouble("originLongitude", Double.NaN).takeIf { !it.isNaN() },
+                    shortfallMinutes = obj.optInt("shortfallMinutes", 0),
+                    unpinnedPreviousVenueName = obj.optTextOrNull("unpinnedPreviousVenueName"),
+                    isTrackedDrive = obj.optBoolean("isTrackedDrive", false),
+                    latestLeaveAtEpochMillis = obj.optLong("latestLeaveAtEpochMillis", -1L).takeIf { it > 0L },
                 )
             }
             map
         }.getOrDefault(emptyMap())
     }
+
+    private fun shortcutsName(userId: String) = stringPreferencesKey("shortcuts_json_$userId")
+
+    override fun observeShortcuts(): Flow<Map<ShortcutKind, ShortcutPrefs>> =
+        context.apptividadesDataStore.data.map { prefs ->
+            val userId = prefs[Keys.USER_ID]
+            parseShortcuts(userId?.let { prefs[shortcutsName(it)] })
+        }
+
+    override suspend fun updateShortcuts(kind: ShortcutKind, change: (ShortcutPrefs) -> ShortcutPrefs) {
+        context.apptividadesDataStore.edit { prefs ->
+            val userId = prefs[Keys.USER_ID] ?: return@edit
+            val all = parseShortcuts(prefs[shortcutsName(userId)]).toMutableMap()
+            all[kind] = change(all[kind] ?: ShortcutPrefs())
+            val root = JSONObject()
+            all.forEach { (key, value) ->
+                val usedAt = JSONObject()
+                value.usedAt.forEach { (name, at) -> usedAt.put(name, at) }
+                root.put(
+                    key.name,
+                    JSONObject()
+                        .put("pinned", JSONArray(value.pinned.toList()))
+                        .put("hidden", JSONArray(value.hidden.toList()))
+                        .put("usedAt", usedAt),
+                )
+            }
+            prefs[shortcutsName(userId)] = root.toString()
+        }
+    }
+
+    override suspend fun clearShortcuts() {
+        context.apptividadesDataStore.edit { prefs ->
+            prefs[Keys.USER_ID]?.let { prefs.remove(shortcutsName(it)) }
+        }
+    }
+
+    private fun parseShortcuts(raw: String?): Map<ShortcutKind, ShortcutPrefs> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            ShortcutKind.entries.mapNotNull { kind ->
+                val obj = root.optJSONObject(kind.name) ?: return@mapNotNull null
+                fun names(key: String): Set<String> = obj.optJSONArray(key)
+                    ?.let { arr -> (0 until arr.length()).map(arr::getString).toSet() }
+                    .orEmpty()
+                val usedAt = obj.optJSONObject("usedAt")
+                kind to ShortcutPrefs(
+                    pinned = names("pinned"),
+                    hidden = names("hidden"),
+                    usedAt = usedAt?.keys()?.asSequence()?.associateWith { usedAt.getLong(it) }.orEmpty(),
+                )
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun gigRequestsName(userId: String) = stringPreferencesKey("gig_requests_json_$userId")
+
+    override fun observeGigRequests(): Flow<List<GigRequest>> =
+        context.apptividadesDataStore.data.map { prefs ->
+            val userId = prefs[Keys.USER_ID]
+            parseGigRequests(userId?.let { prefs[gigRequestsName(it)] })
+        }
+
+    override suspend fun saveGigRequest(request: GigRequest) = editGigRequests { list ->
+        val index = list.indexOfFirst { it.id == request.id }
+        if (index >= 0) list[index] = request else list.add(0, request)
+    }
+
+    override suspend fun deleteGigRequest(id: String) = editGigRequests { list -> list.removeAll { it.id == id } }
+
+    override suspend fun clearGigRequests() {
+        context.apptividadesDataStore.edit { prefs ->
+            prefs[Keys.USER_ID]?.let { prefs.remove(gigRequestsName(it)) }
+        }
+    }
+
+    private suspend fun editGigRequests(change: (MutableList<GigRequest>) -> Unit) {
+        context.apptividadesDataStore.edit { prefs ->
+            val userId = prefs[Keys.USER_ID] ?: return@edit
+            val list = parseGigRequests(prefs[gigRequestsName(userId)]).toMutableList()
+            change(list)
+            val arr = JSONArray()
+            list.forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("supplierName", item.supplierName)
+                        item.date?.let { put("date", it.toString()) }
+                        item.startTime?.let { put("startTime", it.toString()) }
+                        item.endTime?.let { put("endTime", it.toString()) }
+                        put("venueName", item.venueName)
+                        item.amount?.let { put("amount", it.toPlainString()) }
+                        put("currency", item.currency.name)
+                        put("status", item.status.name)
+                        put("doubts", JSONArray(item.doubts))
+                        put("receivedOn", item.receivedOn.toString())
+                        item.category?.let { put("category", it.name) }
+                        put("addedToAgenda", item.addedToAgenda)
+                    }
+                )
+            }
+            prefs[gigRequestsName(userId)] = arr.toString()
+        }
+    }
+
+    private fun parseGigRequests(raw: String?): List<GigRequest> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { index ->
+                val obj = arr.getJSONObject(index)
+                val doubts = obj.optJSONArray("doubts")
+                GigRequest(
+                    id = obj.getString("id"),
+                    supplierName = obj.optString("supplierName"),
+                    date = obj.optTextOrNull("date")?.let(LocalDate::parse),
+                    startTime = obj.optTextOrNull("startTime")?.let(LocalTime::parse),
+                    endTime = obj.optTextOrNull("endTime")?.let(LocalTime::parse),
+                    venueName = obj.optString("venueName"),
+                    amount = obj.optTextOrNull("amount")?.toBigDecimalOrNull(),
+                    currency = Currency.entries.firstOrNull { it.name == obj.optString("currency") } ?: Currency.DOP,
+                    status = GigRequestStatus.entries.firstOrNull { it.name == obj.optString("status") }
+                        ?: GigRequestStatus.CONSULTA,
+                    doubts = doubts?.let { list -> (0 until list.length()).map(list::getString) }.orEmpty(),
+                    receivedOn = LocalDate.parse(obj.getString("receivedOn")),
+                    category = GigCategory.entries.firstOrNull { it.name == obj.optString("category") },
+                    addedToAgenda = obj.optBoolean("addedToAgenda", false),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun trackedRoutesName(userId: String) = stringPreferencesKey("tracked_routes_json_$userId")
+
+    /** Routes the artist measured. They belong to the account and survive signing out. */
+    fun observeTrackedRoutes(): Flow<Map<String, TrackedRoute>> =
+        context.apptividadesDataStore.data.map { prefs ->
+            val userId = prefs[Keys.USER_ID]
+            parseTrackedRoutes(userId?.let { prefs[trackedRoutesName(it)] })
+        }
+
+    suspend fun loadTrackedRoutes(): Map<String, TrackedRoute> = observeTrackedRoutes().first()
+
+    /** A null [route] removes the saved route of [venueKey]. */
+    suspend fun saveTrackedRoute(venueKey: String, route: TrackedRoute?) {
+        context.apptividadesDataStore.edit { prefs ->
+            val userId = prefs[Keys.USER_ID] ?: return@edit
+            val routes = parseTrackedRoutes(prefs[trackedRoutesName(userId)]).toMutableMap()
+            if (route == null) routes.remove(venueKey) else routes[venueKey] = route
+            val arr = JSONArray()
+            routes.values.forEach { item ->
+                val drives = JSONObject()
+                item.driveMinutesByOrigin.forEach { (origin, minutes) -> drives.put(origin, minutes) }
+                arr.put(
+                    JSONObject()
+                        .put("venueKey", item.venueKey)
+                        .put("walkMinutes", item.walkMinutes)
+                        .put("setupMinutes", item.setupMinutes)
+                        .put("marginMinutes", item.marginMinutes)
+                        .put("drives", drives)
+                )
+            }
+            prefs[trackedRoutesName(userId)] = arr.toString()
+        }
+    }
+
+    suspend fun clearTrackedRoutes() {
+        context.apptividadesDataStore.edit { prefs ->
+            prefs[Keys.USER_ID]?.let { prefs.remove(trackedRoutesName(it)) }
+        }
+    }
+
+    private fun parseTrackedRoutes(raw: String?): Map<String, TrackedRoute> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).associate { index ->
+                val obj = arr.getJSONObject(index)
+                val drives = obj.getJSONObject("drives")
+                val venueKey = obj.getString("venueKey")
+                venueKey to TrackedRoute(
+                    venueKey = venueKey,
+                    walkMinutes = obj.getInt("walkMinutes"),
+                    setupMinutes = obj.getInt("setupMinutes"),
+                    marginMinutes = obj.getInt("marginMinutes"),
+                    driveMinutesByOrigin = drives.keys().asSequence().associateWith { drives.getInt(it) },
+                )
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun JSONObject.optMinutesOrNull(key: String): Int? =
+        if (has(key) && !isNull(key)) getInt(key) else null
+
+    private fun JSONObject.optTextOrNull(key: String): String? =
+        optString(key).takeIf { it.isNotBlank() }
+
+    private fun JSONObject.optRouteOriginKind(): RouteOriginKind? =
+        RouteOriginKind.entries.firstOrNull { it.name == optString("originKind") }
 
     private fun parseActivityRoutes(raw: String?): Map<String, CachedActivityRoute> {
         if (raw.isNullOrBlank()) return emptyMap()
@@ -605,6 +904,14 @@ class SessionDataStore(
                     travelMinutes = obj.getInt("travelMinutes"),
                     distanceKm = dist,
                     fromOsrm = obj.optBoolean("fromOsrm", true),
+                    originKind = obj.optRouteOriginKind(),
+                    originVenueName = obj.optTextOrNull("originVenueName"),
+                    shortfallMinutes = obj.optInt("shortfallMinutes", 0),
+                    unpinnedPreviousVenueName = obj.optTextOrNull("unpinnedPreviousVenueName"),
+                    trackedDriveMinutes = obj.optMinutesOrNull("trackedDriveMinutes"),
+                    trackedWalkMinutes = obj.optMinutesOrNull("trackedWalkMinutes"),
+                    trackedSetupMinutes = obj.optMinutesOrNull("trackedSetupMinutes"),
+                    trackedMarginMinutes = obj.optMinutesOrNull("trackedMarginMinutes"),
                 )
             }
             map
@@ -630,6 +937,8 @@ class SessionDataStore(
                     setupMinutes = optIntOrNull("setupMinutes"),
                     preStartMarginMinutes = optIntOrNull("preStartMarginMinutes"),
                     eventMinutes = optIntOrNull("eventMinutes"),
+                    setCount = optIntOrNull("setCount"),
+                    setBreakMinutes = optIntOrNull("setBreakMinutes"),
                     teardownMinutes = optIntOrNull("teardownMinutes"),
                     internalTransferOutMinutes = optIntOrNull("internalTransferOutMinutes"),
                 )

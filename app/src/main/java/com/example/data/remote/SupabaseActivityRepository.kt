@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.domain.rules.EventTypes
 import com.example.data.port.ActivityRepository
 import com.example.data.port.AuthRepository
 import com.example.data.remote.dto.ActivityDto
@@ -195,7 +196,7 @@ class SupabaseActivityRepository(
             currency = draft.currency.code,
             paymentStatus = if (draft.isPaid) PaymentStatus.PAGADO.dbValue else PaymentStatus.PENDIENTE.dbValue,
             paidAt = paidAt,
-            tags = draft.tags,
+            tags = EventTypes.withTag(draft.tags, draft.typeLabel),
             latitude = bothCoords?.first,
             longitude = bothCoords?.second,
         )
@@ -244,7 +245,7 @@ class SupabaseActivityRepository(
             currency = draft.currency.code,
             paymentStatus = if (draft.isPaid) PaymentStatus.PAGADO.dbValue else PaymentStatus.PENDIENTE.dbValue,
             paidAt = paidAt,
-            tags = draft.tags,
+            tags = EventTypes.withTag(draft.tags, draft.typeLabel),
             latitude = bothCoords?.first,
             longitude = bothCoords?.second,
         )
@@ -386,7 +387,7 @@ class SupabaseActivityRepository(
 
     private fun buildEffectiveDescription(draft: ActivityDraft): String? {
         val clean = draft.description?.trim().orEmpty()
-        return clean.ifEmpty { draft.category.label }
+        return clean.ifEmpty { draft.typeLabel }
     }
 
     private fun ActivityDto.toDomainOrNull(): Activity? {

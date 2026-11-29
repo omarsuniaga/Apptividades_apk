@@ -1,67 +1,38 @@
 package com.example.ui.screens
 
+import com.example.domain.model.setBreaksOnly
+import com.example.domain.model.breakTotalMinutes
+import com.example.ui.components.EventTypeSelection
+import com.example.domain.rules.ShortcutKind
+import com.example.domain.rules.ShortcutItem
+import com.example.domain.rules.ShortcutChoices
+import com.example.domain.rules.ShortcutAction
+import com.example.domain.rules.timingOverride
+import com.example.domain.rules.TrackedRoute
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Event
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,14 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import com.example.R
@@ -100,16 +65,10 @@ import com.example.domain.rules.NameNormalizer
 import com.example.domain.rules.SavedVenueSuggestion
 import com.example.ui.components.ActivityFinanceSection
 import com.example.ui.components.ErrorBanner
-import com.example.ui.components.EventTimelineCard
-import com.example.ui.components.NavigationActionButtons
-import com.example.ui.components.UtilityIconTile
 import com.example.ui.theme.ApptividadesThemeDefaults
-import com.example.ui.theme.SpaceGroteskFontFamily
 import java.math.BigDecimal
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneOffset
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -145,6 +104,16 @@ fun ActivityFormScreen(
     initialFinancialRecord: ActivityFinancialRecord = ActivityFinancialRecord(),
     today: LocalDate = DominicanFormatter.todaySantoDomingo(),
     onFinancialRecordChanged: (ActivityFinancialRecord) -> Unit = {},
+    trackedRoutes: Map<String, TrackedRoute> = emptyMap(),
+    onSaveTrackedRoute: (venueKey: String, route: TrackedRoute?) -> Unit = { _, _ -> },
+    supplierChoices: ShortcutChoices = ShortcutChoices(
+        visible = frequentSuppliers.map { ShortcutItem(it.canonicalKey, it.displayName) },
+    ),
+    typeChoices: ShortcutChoices = ShortcutChoices(
+        visible = GigCategory.entries.map { ShortcutItem(NameNormalizer.normalizeKey(it.label), it.label) },
+    ),
+    knownActivities: List<Activity> = emptyList(),
+    onShortcutAction: (ShortcutKind, String, ShortcutAction) -> Unit = { _, _, _ -> },
 ) {
     val colors = ApptividadesThemeDefaults.colors
     val isEditing = existingActivity != null
@@ -160,20 +129,12 @@ fun ActivityFormScreen(
         val existingName = existingActivity?.supplierName.orEmpty()
         mutableStateOf(
             existingName.isNotBlank() &&
-                frequentSuppliers.none {
-                    NameNormalizer.normalizeKey(it.displayName) == NameNormalizer.normalizeKey(existingName)
+                supplierChoices.visible.none {
+                    NameNormalizer.normalizeKey(it.label) == NameNormalizer.normalizeKey(existingName)
                 }
         )
     }
-    var selectedCategory by remember(existingActivity?.id) {
-        mutableStateOf(
-            if (existingActivity != null) {
-                GigCategory.infer(existingActivity.activityType, existingActivity.description)
-            } else {
-                GigCategory.ACTIVIDAD_FIJA
-            }
-        )
-    }
+    val typeSelection = remember(existingActivity?.id) { EventTypeSelection(existingActivity) }
     var eventDate by remember(existingActivity?.id, initialDate) {
         mutableStateOf(existingActivity?.eventDate ?: initialDate)
     }
@@ -201,7 +162,8 @@ fun ActivityFormScreen(
     var isEstimatingRoute by remember { mutableStateOf(false) }
 
     // Fetch & store OSRM estimate once per coordinate pair (reusing cached result if unchanged)
-    LaunchedEffect(latitude, longitude) {
+    // Saved routes change the departure times, which can change where the trip starts.
+    LaunchedEffect(latitude, longitude, trackedRoutes) {
         val lat = latitude
         val lng = longitude
         if (lat == null || lng == null) {
@@ -209,14 +171,16 @@ fun ActivityFormScreen(
             isEstimatingRoute = false
             return@LaunchedEffect
         }
-        val existing = cachedRoute
+        // A saved activity is always asked again: its origin depends on the other events of
+        // the day. The resolver answers from the cache when nothing changed.
+        val existing = cachedRoute.takeIf { existingActivity == null }
         if (existing != null &&
             kotlin.math.abs(existing.destLat - lat) < 0.0005 &&
             kotlin.math.abs(existing.destLng - lng) < 0.0005
         ) {
             return@LaunchedEffect
         }
-        isEstimatingRoute = true
+        isEstimatingRoute = cachedRoute == null
         val estimated = runCatching { onEstimateRoute(lat, lng, existingActivity?.id) }.getOrNull()
         isEstimatingRoute = false
         if (estimated != null) {
@@ -229,23 +193,7 @@ fun ActivityFormScreen(
     var timingOverride by remember(existingActivity?.id, initialTimingOverride) {
         mutableStateOf(initialTimingOverride)
     }
-    val durationPresets = remember { listOf(45, 60, 90, 120) }
     val effectiveEventMinutes = timingOverride?.eventMinutes ?: settings.eventMinutes
-    var customDurationMode by remember(existingActivity?.id, initialTimingOverride?.eventMinutes) {
-        mutableStateOf(effectiveEventMinutes !in durationPresets)
-    }
-    var customDurationText by remember(existingActivity?.id, initialTimingOverride?.eventMinutes) {
-        mutableStateOf(effectiveEventMinutes.toString())
-    }
-
-    fun applyEventDurationMinutes(minutes: Int) {
-        val safe = minutes.coerceIn(15, 720)
-        val base = timingOverride ?: ActivityTimelineOverride(activityId = existingActivity?.id.orEmpty())
-        val nextEventMin = if (safe == settings.eventMinutes) null else safe
-        val updated = base.copy(eventMinutes = nextEventMin).takeIf { it.hasAnyOverride }
-        timingOverride = updated
-        onTimingOverrideChanged(updated)
-    }
     var currency by remember(existingActivity?.id, defaultCurrency) {
         mutableStateOf(existingActivity?.currency ?: defaultCurrency)
     }
@@ -277,45 +225,14 @@ fun ActivityFormScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
 
-    val usualRate = remember(selectedSupplierName, currency) {
-        if (selectedSupplierName.isNotBlank()) {
-            usualRateProvider(selectedSupplierName, currency)
-        } else null
-    }
 
-    val matchedVenueSuggestion = remember(venueName, venueSuggestions) {
-        val key = NameNormalizer.normalizeKey(venueName)
-        if (key.isEmpty()) null
-        else venueSuggestions.firstOrNull {
-            it.canonicalKey == key || (key.length >= 5 && it.canonicalKey.startsWith(key))
-        }
-    }
-
-    val filteredSavedVenues = remember(venueName, savedVenues) {
-        val q = venueName.trim().lowercase()
-        if (q.isEmpty()) savedVenues.take(4)
-        else savedVenues.filter {
-            it.name.lowercase().contains(q) && !it.name.equals(venueName.trim(), ignoreCase = true)
-        }.take(4)
-    }
-
-    val filteredVenueSuggestions = remember(venueName, venueSuggestions, filteredSavedVenues) {
-        val savedKeys = filteredSavedVenues.map { NameNormalizer.normalizeKey(it.name) }.toSet()
-        val q = venueName.trim().lowercase()
-        val base = if (q.isEmpty()) venueSuggestions
-        else venueSuggestions.filter {
-            it.displayName.lowercase().contains(q) && !it.displayName.equals(venueName.trim(), ignoreCase = true)
-        }
-        base.filterNot { it.canonicalKey in savedKeys }.take(4)
-    }
-
-    val conflict = remember(eventDate, eventTime, existingActivity?.id, updateWholeSeries, effectiveEventMinutes) {
+    val conflict = remember(eventDate, eventTime, existingActivity?.id, updateWholeSeries, effectiveEventMinutes, timingOverride.breakTotalMinutes) {
         conflictChecker(
             eventDate,
             eventTime,
             existingActivity?.id,
             if (updateWholeSeries) existingActivity?.seriesId else null,
-            effectiveEventMinutes,
+            effectiveEventMinutes + timingOverride.breakTotalMinutes,
         )
     }
 
@@ -347,12 +264,13 @@ fun ActivityFormScreen(
 
         val draft = ActivityDraft(
             supplierName = selectedSupplierName.trim(),
-            category = selectedCategory,
+            category = typeSelection.category,
             eventDate = eventDate,
             eventTime = eventTime,
             venueId = venueId?.takeIf { it.isNotBlank() },
             venueName = cleanVenue,
-            description = description.trim().ifEmpty { null },
+            description = typeSelection.descriptionToSave(description),
+            typeLabel = typeSelection.labelToSave(),
             amount = parsedAmount,
             currency = currency,
             isPaid = isPaid,
@@ -408,45 +326,7 @@ fun ActivityFormScreen(
             .statusBarsPadding()
             .imePadding(),
     ) {
-        // Top header bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            UtilityIconTile(
-                icon = Icons.Outlined.Close,
-                contentDescription = stringResource(R.string.nav_close),
-                onClick = onDismiss,
-                testTag = "form_close_button",
-                borderColor = colors.line,
-                backgroundColor = colors.surface,
-                tint = colors.ink,
-            )
-            Text(
-                text = stringResource(
-                    if (isEditing) R.string.form_edit_title else R.string.form_new_title
-                ),
-                style = MaterialTheme.typography.headlineMedium,
-                color = colors.ink,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (isEditing) {
-                UtilityIconTile(
-                    icon = Icons.Outlined.DeleteOutline,
-                    contentDescription = stringResource(R.string.form_delete_button),
-                    onClick = { showDeleteDialog = true },
-                    testTag = "form_delete_button",
-                    borderColor = colors.dangerBorder,
-                    backgroundColor = colors.dangerBg,
-                    tint = colors.danger,
-                )
-            }
-        }
+        ActivityFormTopBar(isEditing, onDismiss, onDeleteClick = { showDeleteDialog = true })
 
         // Scrollable form body
         Box(
@@ -467,817 +347,140 @@ fun ActivityFormScreen(
                     ErrorBanner(message = formError!!)
                 }
 
-                // Proveedor chips
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.form_supplier_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.muted,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        frequentSuppliers.forEach { supplier ->
-                            val selected = !customSupplierMode &&
-                                NameNormalizer.normalizeKey(selectedSupplierName) == supplier.canonicalKey
-                            SelectablePillChip(
-                                label = supplier.displayName,
-                                selected = selected,
-                                onClick = { applySupplierSelection(supplier.displayName) },
-                                testTag = "supplier_chip_${supplier.canonicalKey}",
-                            )
-                        }
-                        SelectablePillChip(
-                            label = stringResource(R.string.form_supplier_other),
-                            selected = customSupplierMode,
-                            onClick = {
-                                customSupplierMode = true
-                                if (frequentSuppliers.any {
-                                        it.canonicalKey == NameNormalizer.normalizeKey(selectedSupplierName)
-                                    }
-                                ) {
-                                    selectedSupplierName = ""
-                                }
-                            },
-                            testTag = "supplier_chip_other",
-                        )
-                    }
-
-                    if (customSupplierMode || frequentSuppliers.isEmpty()) {
-                        OutlinedTextField(
-                            value = selectedSupplierName,
-                            onValueChange = { selectedSupplierName = it },
-                            placeholder = { Text(stringResource(R.string.form_supplier_custom_hint)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = formFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("form_supplier_custom_input"),
-                        )
-                    }
-                }
-
-                // Tipo chips
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.form_type_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.muted,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GigCategory.entries.forEach { category ->
-                            SelectablePillChip(
-                                label = category.label,
-                                selected = selectedCategory == category,
-                                onClick = { selectedCategory = category },
-                                testTag = "type_chip_${category.name.lowercase()}",
-                            )
-                        }
-                    }
-                }
-
-                // Fecha & Hora row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1.3f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.form_date_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.muted,
-                        )
-                        Surface(
-                            onClick = { showDatePicker = true },
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.surface,
-                            border = BorderStroke(1.dp, colors.line),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("form_date_picker_button"),
+                ActivityFormSupplierSection(
+                    supplierChoices = supplierChoices,
+                    selectedSupplierName = selectedSupplierName,
+                    customSupplierMode = customSupplierMode,
+                    onSelectSupplier = { applySupplierSelection(it) },
+                    onOpenOther = {
+                        customSupplierMode = true
+                        if (supplierChoices.visible.any {
+                                it.key == NameNormalizer.normalizeKey(selectedSupplierName)
+                            }
                         ) {
-                            Box(
-                                contentAlignment = Alignment.CenterStart,
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                            ) {
-                                Text(
-                                    text = DominicanFormatter.formatFormDate(eventDate),
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = colors.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            selectedSupplierName = ""
                         }
-                    }
+                    },
+                    onType = { selectedSupplierName = it },
+                    onShortcutAction = onShortcutAction,
+                )
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.form_time_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.muted,
-                        )
-                        Surface(
-                            onClick = { showTimePicker = true },
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.surface,
-                            border = BorderStroke(
-                                width = if (conflict != null) 1.5.dp else 1.dp,
-                                color = if (conflict != null) colors.danger else colors.line,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("form_time_picker_button"),
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.CenterStart,
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                            ) {
-                                Text(
-                                    text = eventTime?.let { DominicanFormatter.formatTime24(it) }
-                                        ?: stringResource(R.string.form_time_optional),
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = if (conflict != null) colors.dangerText else colors.ink,
-                                )
-                            }
-                        }
-                    }
-                }
+                ActivityFormTypeSection(typeSelection, typeChoices, knownActivities, onShortcutAction)
 
-                // Event Duration selector (45 / 60 / 90 / 120 min / Otro) synced live with Timeline & Conflicts
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.form_duration_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.muted,
-                        )
-                        Text(
-                            text = stringResource(R.string.form_duration_default_hint, settings.eventMinutes),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                        )
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        durationPresets.forEach { presetMin ->
-                            val selected = !customDurationMode && effectiveEventMinutes == presetMin
-                            SelectablePillChip(
-                                label = stringResource(R.string.form_duration_chip_min, presetMin),
-                                selected = selected,
-                                onClick = {
-                                    customDurationMode = false
-                                    customDurationText = presetMin.toString()
-                                    applyEventDurationMinutes(presetMin)
-                                },
-                                testTag = "form_duration_chip_$presetMin",
-                            )
-                        }
-                        SelectablePillChip(
-                            label = stringResource(R.string.form_duration_other),
-                            selected = customDurationMode,
-                            onClick = {
-                                customDurationMode = true
-                                customDurationText = effectiveEventMinutes.toString()
-                            },
-                            testTag = "form_duration_chip_other",
-                        )
-                    }
-                    if (customDurationMode) {
-                        OutlinedTextField(
-                            value = customDurationText,
-                            onValueChange = { raw ->
-                                if (raw.length <= 3 && raw.all { it.isDigit() }) {
-                                    customDurationText = raw
-                                    val parsed = raw.toIntOrNull()
-                                    if (parsed != null && parsed in 15..720) {
-                                        applyEventDurationMinutes(parsed)
-                                    }
-                                }
-                            },
-                            placeholder = { Text(stringResource(R.string.form_duration_custom_hint)) },
-                            suffix = { Text("min", color = colors.muted) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = formFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("form_duration_custom_input"),
-                        )
-                    }
-                }
+                ActivityFormDateTimeRow(
+                    eventDate = eventDate,
+                    eventTime = eventTime,
+                    conflict = conflict,
+                    onPickDate = { showDatePicker = true },
+                    onPickTime = { showTimePicker = true },
+                )
 
-                // Inline schedule conflict warning
-                if (conflict != null) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = colors.dangerBg,
-                        border = BorderStroke(1.dp, colors.dangerBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("form_conflict_warning"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Schedule,
-                                contentDescription = null,
-                                tint = colors.danger,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            val conflictDetails = buildList {
-                                if (conflict.supplierName.isNotBlank()) add(conflict.supplierName)
-                                if (conflict.venueName.isNotBlank()) add(conflict.venueName)
-                            }.joinToString(" · ")
-                            Text(
-                                text = "${stringResource(R.string.form_conflict_prefix)} ya tienes $conflictDetails a las ${DominicanFormatter.formatTime24(conflict.eventTime)} ese día.",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = colors.dangerText,
-                            )
-                        }
-                    }
-                }
+                DurationSection(
+                    activityId = existingActivity?.id.orEmpty(),
+                    override = timingOverride,
+                    settings = settings,
+                    onChange = { updated ->
+                        timingOverride = updated
+                        onTimingOverrideChanged(updated)
+                    },
+                )
 
-                // Lugar + saved venue suggestions + map picker
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.form_venue_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.muted,
-                        )
-                        Surface(
-                            onClick = { showMapPicker = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = colors.accentSoft,
-                            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
-                            modifier = Modifier.testTag("form_pick_on_map_button"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Map,
-                                    contentDescription = null,
-                                    tint = colors.accentHover,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.form_pick_on_map),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.accentHover,
-                                )
-                            }
-                        }
-                    }
+                ActivityFormConflictWarning(conflict)
 
-                    OutlinedTextField(
-                        value = venueName,
-                        onValueChange = {
-                            venueName = it
-                            // If user edits venue manually after picking a saved place, clear stale venueId
-                            if (venueId != null && savedVenues.none { v -> v.id == venueId && v.name.equals(it.trim(), ignoreCase = true) }) {
-                                venueId = null
-                            }
-                            if (it.isBlank()) {
-                                latitude = null
-                                longitude = null
-                                cachedRoute = null
-                            }
-                        },
-                        placeholder = { Text(stringResource(R.string.form_venue_hint)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = formFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("form_venue_input"),
-                    )
-
-                    OutlinedTextField(
-                        value = venueAddressText,
-                        onValueChange = { venueAddressText = it },
-                        label = { Text(stringResource(R.string.form_venue_address_label)) },
-                        placeholder = { Text(stringResource(R.string.form_venue_address_hint)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = formFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("form_venue_address_input"),
-                    )
-
-                    if (latitude != null && longitude != null) {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("form_venue_coords_badge"),
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CheckCircle,
-                                    contentDescription = null,
-                                    tint = colors.success,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.form_venue_coords_saved),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = colors.successText,
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    venueId = null
-                                    latitude = null
-                                    longitude = null
-                                    cachedRoute = null
-                                },
-                                modifier = Modifier.testTag("form_clear_pin_button"),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.form_venue_clear_pin),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.muted,
-                                )
-                            }
-                        }
-                    }
-
-                    if (isEstimatingRoute) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CircularProgressIndicator(
-                                color = colors.accent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.form_route_calculating),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.muted,
-                            )
-                        }
-                    } else if (cachedRoute != null) {
-                        val route = cachedRoute!!
-                        val routeLabel = if (route.distanceKm != null) {
-                            stringResource(
-                                R.string.departure_osrm_distance_time,
-                                DominicanFormatter.formatOneDecimal(route.distanceKm),
-                                route.travelMinutes,
-                            )
-                        } else {
-                            stringResource(
-                                R.string.departure_osrm_time_only,
-                                route.travelMinutes,
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = colors.neutralChipBg,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics(mergeDescendants = true) {}
-                                .testTag("form_route_estimate_badge"),
-                        ) {
-                            Text(
-                                text = routeLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.ink,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-
-                    NavigationActionButtons(
-                        venueName = listOfNotNull(
-                            venueName.trim().ifBlank { null },
-                            venueAddressText.trim().ifBlank { null },
-                        ).joinToString(", ").ifBlank { null },
-                        latitude = latitude,
-                        longitude = longitude,
-                        idTag = "form_venue",
-                    )
-
-                    if (filteredSavedVenues.isNotEmpty() || filteredVenueSuggestions.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            // Saved lab_venues with coordinates shown first
-                            filteredSavedVenues.forEach { saved ->
-                                Surface(
-                                    onClick = {
-                                        venueId = saved.id
-                                        venueName = saved.name
-                                        venueAddressText = saved.address.orEmpty()
-                                        latitude = saved.latitude
-                                        longitude = saved.longitude
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = colors.accentSoft,
-                                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.25f)),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.LocationOn,
-                                            contentDescription = null,
-                                            tint = colors.accentHover,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = saved.name,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.accentHover,
-                                        )
-                                    }
-                                }
-                            }
-                            filteredVenueSuggestions.forEach { suggestion ->
-                                Surface(
-                                    onClick = { venueName = suggestion.displayName },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = colors.neutralChipBg,
-                                ) {
-                                    Text(
-                                        text = suggestion.displayName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.neutralChipText,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-                        }
-                    } else if (matchedVenueSuggestion != null) {
-                        val gigsCount = pluralStringResource(
-                            R.plurals.gig_count,
-                            matchedVenueSuggestion.gigCountLast12Months,
-                            matchedVenueSuggestion.gigCountLast12Months,
-                        )
-                        Text(
-                            text = stringResource(R.string.form_venue_saved_hint, "$gigsCount en 12 meses"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.muted,
-                        )
-                    }
-                }
-
-                // Monto + RD$/US$ segmented control
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.form_amount_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.muted,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // Segmented currency switch
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.neutralChipBg,
-                            modifier = Modifier.height(54.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Currency.entries.forEach { curr ->
-                                    val active = currency == curr
-                                    Surface(
-                                        onClick = {
-                                            currency = curr
-                                            if (selectedSupplierName.isNotBlank()) {
-                                                val rate = usualRateProvider(selectedSupplierName, curr)
-                                                if (rate != null && amountText.isBlank()) {
-                                                    amountText = rate.stripTrailingZeros().toPlainString()
-                                                }
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (active) colors.surface else colors.neutralChipBg,
-                                        modifier = Modifier
-                                            .height(46.dp)
-                                            .testTag("currency_${curr.code.lowercase()}"),
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 14.dp),
-                                        ) {
-                                            Text(
-                                                text = curr.symbol,
-                                                style = MaterialTheme.typography.labelLarge.copy(
-                                                    fontFamily = SpaceGroteskFontFamily,
-                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                                ),
-                                                color = if (active) colors.ink else colors.muted,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = amountText,
-                            onValueChange = { next ->
-                                if (next.isEmpty() || next.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                                    amountText = next
-                                }
-                            },
-                            placeholder = { Text("0") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            textStyle = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = SpaceGroteskFontFamily,
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = formFieldColors(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("form_amount_input"),
-                        )
-                    }
-
-                    if (usualRate != null && selectedSupplierName.isNotBlank()) {
-                        Text(
-                            text = stringResource(
-                                R.string.form_usual_rate_hint,
-                                selectedSupplierName,
-                                DominicanFormatter.formatMoney(usualRate, currency),
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.muted,
-                            modifier = Modifier.testTag("form_usual_rate_hint"),
-                        )
-                    }
-
-                    // Historical exchange rate lock when billing in USD (RD$ per 1 US$)
-                    if (currency == Currency.USD) {
-                        val effectiveRate = exchangeRateText.replace(",", ".").trim().toBigDecimalOrNull()
-                            ?.takeIf { it > BigDecimal.ZERO }
-                            ?: defaultUsdToDopRate
-                        val parsedUsdAmount = amountText.replace(",", "").trim().toBigDecimalOrNull()
-                            ?.takeIf { it > BigDecimal.ZERO }
-                        val dopEquivalent = parsedUsdAmount?.let {
-                            CurrencyConverter.convert(
-                                amount = it,
-                                from = Currency.USD,
-                                to = Currency.DOP,
-                                historicalUsdToDopRate = effectiveRate,
-                                fallbackUsdToDopRate = defaultUsdToDopRate,
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.accentSoft,
-                            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.25f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .testTag("form_exchange_rate_card"),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.SwapHoriz,
-                                            contentDescription = null,
-                                            tint = colors.accentHover,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.form_exchange_rate_label),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.ink,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Text(
-                                        text = stringResource(
-                                            R.string.form_exchange_rate_default_hint,
-                                            defaultUsdToDopRate.stripTrailingZeros().toPlainString(),
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.muted,
-                                    )
-                                }
-
-                                OutlinedTextField(
-                                    value = exchangeRateText,
-                                    onValueChange = { next ->
-                                        if (next.isEmpty() || next.matches(Regex("^\\d{0,3}\\.?\\d{0,2}$"))) {
-                                            exchangeRateText = next
-                                            val parsed = next.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }
-                                            if (parsed != null) {
-                                                val updated = financialRecord.copy(exchangeRateToDop = parsed)
-                                                financialRecord = updated
-                                                onFinancialRecordChanged(updated)
-                                            }
-                                        }
-                                    },
-                                    placeholder = { Text(stringResource(R.string.form_exchange_rate_hint)) },
-                                    prefix = {
-                                        Text(
-                                            text = "RD$ ",
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontFamily = SpaceGroteskFontFamily,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = colors.muted,
-                                        )
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    textStyle = MaterialTheme.typography.titleSmall.copy(
-                                        fontFamily = SpaceGroteskFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = formFieldColors(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("form_exchange_rate_input"),
-                                )
-
-                                if (dopEquivalent != null) {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.form_exchange_rate_equiv,
-                                            DominicanFormatter.formatMoney(dopEquivalent, Currency.DOP),
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = SpaceGroteskFontFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = colors.accentHover,
-                                        modifier = Modifier.testTag("form_exchange_rate_equiv"),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Optional description
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.form_description_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.muted,
-                    )
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { description = it },
-                        placeholder = { Text(stringResource(R.string.form_description_hint)) },
-                        minLines = 2,
-                        maxLines = 3,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = formFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("form_description_input"),
-                    )
-                }
-
-                // Artist Event Timeline (from preparation through getting free, with inline timing adjustment)
-                EventTimelineCard(
+                ActivityFormVenueSection(
+                    venueName = venueName,
+                    venueAddressText = venueAddressText,
+                    latitude = latitude,
+                    longitude = longitude,
+                    cachedRoute = cachedRoute,
+                    isEstimatingRoute = isEstimatingRoute,
+                    trackedRoutes = trackedRoutes,
+                    savedVenues = savedVenues,
+                    venueSuggestions = venueSuggestions,
                     eventDate = eventDate,
                     eventTime = eventTime,
                     settings = settings,
-                    routeTravelMinutes = cachedRoute?.travelMinutes,
-                    routeDistanceKm = cachedRoute?.distanceKm,
+                    timingOverride = timingOverride,
+                    onSaveTrackedRoute = onSaveTrackedRoute,
+                    onPickOnMap = { showMapPicker = true },
+                    onVenueNameChange = {
+                        venueName = it
+                        // If user edits venue manually after picking a saved place, clear stale venueId
+                        if (venueId != null && savedVenues.none { v -> v.id == venueId && v.name.equals(it.trim(), ignoreCase = true) }) {
+                            venueId = null
+                        }
+                        if (it.isBlank()) {
+                            latitude = null
+                            longitude = null
+                            cachedRoute = null
+                        }
+                    },
+                    onAddressChange = { venueAddressText = it },
+                    onClearPin = {
+                        venueId = null
+                        latitude = null
+                        longitude = null
+                        cachedRoute = null
+                    },
+                    onSelectSaved = { saved ->
+                        venueId = saved.id
+                        venueName = saved.name
+                        venueAddressText = saved.address.orEmpty()
+                        latitude = saved.latitude
+                        longitude = saved.longitude
+                    },
+                    onSelectSuggestion = { venueName = it },
+                )
+
+                ActivityFormAmountSection(
+                    selectedSupplierName = selectedSupplierName,
+                    currency = currency,
+                    amountText = amountText,
+                    exchangeRateText = exchangeRateText,
+                    defaultUsdToDopRate = defaultUsdToDopRate,
+                    usualRateProvider = usualRateProvider,
+                    onSelectCurrency = { curr ->
+                        currency = curr
+                        if (selectedSupplierName.isNotBlank()) {
+                            val rate = usualRateProvider(selectedSupplierName, curr)
+                            if (rate != null && amountText.isBlank()) {
+                                amountText = rate.stripTrailingZeros().toPlainString()
+                            }
+                        }
+                    },
+                    onAmountChange = { amountText = it },
+                    onExchangeRateChange = { next ->
+                        exchangeRateText = next
+                        val parsed = next.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }
+                        if (parsed != null) {
+                            val updated = financialRecord.copy(exchangeRateToDop = parsed)
+                            financialRecord = updated
+                            onFinancialRecordChanged(updated)
+                        }
+                    },
+                )
+
+                ActivityFormDescriptionSection(description, onDescriptionChange = { description = it })
+
+                ActivityFormTimelineSection(
+                    eventDate = eventDate,
+                    eventTime = eventTime,
+                    settings = settings,
+                    cachedRoute = cachedRoute,
+                    trackedRoutes = trackedRoutes,
+                    venueName = venueName,
                     timingOverride = timingOverride,
                     onApplyActivityOverride = { updatedOverride ->
                         timingOverride = updatedOverride
-                        val nextMin = updatedOverride?.eventMinutes ?: settings.eventMinutes
-                        customDurationMode = nextMin !in durationPresets
-                        customDurationText = nextMin.toString()
                         onTimingOverrideChanged(updatedOverride)
                     },
                     onSaveDefaultSettings = { updatedSettings ->
-                        timingOverride = null
+                        timingOverride = timingOverride.setBreaksOnly()
                         onSaveDefaultSettings(updatedSettings)
                     },
                 )
 
-                // Quick Supplier Communication (Arrival / Finished / Open Situation) when editing
-                if (existingActivity != null && onQuickMessageSupplier != null) {
-                    OutlinedButton(
-                        onClick = { onQuickMessageSupplier(existingActivity) },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, colors.success.copy(alpha = 0.4f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = colors.successBg,
-                            contentColor = colors.successText,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("form_quick_message_supplier_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = null,
-                            tint = colors.successText,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.supplier_msg_form_cta),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // Quick native Calendar export (zero-permission ACTION_INSERT) when editing
-                if (existingActivity != null && onExportToCalendar != null) {
-                    OutlinedButton(
-                        onClick = { onExportToCalendar(existingActivity) },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, colors.line),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = colors.surface,
-                            contentColor = colors.ink,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("form_export_calendar_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Event,
-                            contentDescription = null,
-                            tint = colors.ink,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.calendar_export_cta),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                ActivityFormEditActions(existingActivity, onQuickMessageSupplier, onExportToCalendar)
 
                 // Partial payments (anticipos/señas), receipts & per-activity expenses
                 ActivityFinanceSection(
@@ -1293,224 +496,27 @@ fun ActivityFormScreen(
                     onAutoMarkPaid = { isPaid = true },
                 )
 
-                // Ya me pagaron toggle
-                Surface(
-                    onClick = { isPaid = !isPaid },
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.line),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("form_already_paid_row"),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.form_already_paid),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.ink,
-                        )
-                        Checkbox(
-                            checked = isPaid,
-                            onCheckedChange = { isPaid = it },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = colors.ink,
-                                uncheckedColor = colors.muted,
-                                checkmarkColor = colors.surface,
-                            ),
-                        )
-                    }
-                }
+                ActivityFormPaidRow(isPaid, onToggle = { isPaid = !isPaid }, onPaidChange = { isPaid = it })
 
-                // Weekly series creation (only when creating new)
-                if (!isEditing) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.line),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.form_repeat_weekly),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.ink,
-                                )
-                                Switch(
-                                    checked = repeatWeekly,
-                                    onCheckedChange = { repeatWeekly = it },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = colors.surface,
-                                        checkedTrackColor = colors.accent,
-                                    ),
-                                    modifier = Modifier.testTag("form_repeat_weekly_switch"),
-                                )
-                            }
-                            if (repeatWeekly) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.form_repeat_weeks_label),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.muted,
-                                    )
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { if (repeatWeeks > 2) repeatWeeks-- },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.size(40.dp),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                        ) { Text("−", color = colors.ink) }
-                                        Text(
-                                            text = repeatWeeks.toString(),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = colors.ink,
-                                            modifier = Modifier.width(28.dp),
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                        )
-                                        OutlinedButton(
-                                            onClick = { if (repeatWeeks < 26) repeatWeeks++ },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.size(40.dp),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                        ) { Text("+", color = colors.ink) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                ActivityFormRepeatSection(
+                    isEditing = isEditing,
+                    repeatWeekly = repeatWeekly,
+                    repeatWeeks = repeatWeeks,
+                    onRepeatWeeklyChange = { repeatWeekly = it },
+                    onFewerWeeks = { if (repeatWeeks > 2) repeatWeeks-- },
+                    onMoreWeeks = { if (repeatWeeks < 26) repeatWeeks++ },
+                )
 
-                // Series edit scope (when editing an activity with seriesId)
-                if (existingActivity?.seriesId != null) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.line),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.form_series_scope_title),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.muted,
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { updateWholeSeries = false }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = !updateWholeSeries,
-                                    onClick = { updateWholeSeries = false },
-                                    colors = RadioButtonDefaults.colors(selectedColor = colors.ink),
-                                )
-                                Text(
-                                    text = stringResource(R.string.form_series_only_this),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.ink,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { updateWholeSeries = true }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = updateWholeSeries,
-                                    onClick = { updateWholeSeries = true },
-                                    colors = RadioButtonDefaults.colors(selectedColor = colors.ink),
-                                )
-                                Text(
-                                    text = stringResource(R.string.form_series_all),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.ink,
-                                )
-                            }
-                        }
-                    }
-                }
+                ActivityFormSeriesScope(existingActivity?.seriesId, updateWholeSeries, onScopeChange = { updateWholeSeries = it })
+
 
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
 
-        // Sticky submit bar
-        Surface(
-            color = colors.ground,
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(thickness = 1.dp, color = colors.line)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Button(
-                        onClick = { submitForm() },
-                        enabled = !isMutating,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.ink,
-                            contentColor = colors.surface,
-                        ),
-                        modifier = Modifier
-                            .widthIn(max = 600.dp)
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("form_save_button"),
-                    ) {
-                        if (isMutating) {
-                            CircularProgressIndicator(
-                                color = colors.surface,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        } else {
-                            Text(
-                                text = stringResource(
-                                    if (isEditing) R.string.form_update_button else R.string.form_save_button
-                                ),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        ActivityFormSubmitBar(isEditing, isMutating, onSubmit = { submitForm() })
     }
+
 
     if (showMapPicker) {
         VenueMapPickerScreen(
@@ -1548,136 +554,29 @@ fun ActivityFormScreen(
     }
 
     if (showDatePicker) {
-        val initialMillis = eventDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { millis ->
-                            eventDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                        }
-                        showDatePicker = false
-                    }
-                ) { Text(stringResource(R.string.form_confirm), color = colors.accentHover) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text(stringResource(R.string.form_cancel), color = colors.muted)
-                }
-            },
-        ) {
-            DatePicker(state = datePickerState)
-        }
+        ActivityFormDatePickerDialog(eventDate, onDateSelected = { eventDate = it }, onDismiss = { showDatePicker = false })
     }
 
     if (showTimePicker) {
-        val initialHour = eventTime?.hour ?: 18
-        val initialMin = eventTime?.minute ?: 0
-        val timePickerState = rememberTimePickerState(
-            initialHour = initialHour,
-            initialMinute = initialMin,
-            is24Hour = true,
-        )
-        AlertDialog(
-            onDismissRequest = { showTimePicker = false },
-            containerColor = colors.surface,
-            title = { Text(stringResource(R.string.form_time_label), style = MaterialTheme.typography.titleMedium) },
-            text = { TimePicker(state = timePickerState) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        eventTime = LocalTime.of(timePickerState.hour, timePickerState.minute)
-                        showTimePicker = false
-                    }
-                ) { Text(stringResource(R.string.form_confirm), color = colors.accentHover) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            eventTime = null
-                            showTimePicker = false
-                        }
-                    ) { Text(stringResource(R.string.form_time_optional), color = colors.muted) }
-                    TextButton(onClick = { showTimePicker = false }) {
-                        Text(stringResource(R.string.form_cancel), color = colors.muted)
-                    }
-                }
-            },
-        )
+        ActivityFormTimePickerDialog(eventTime, onTimeSelected = { eventTime = it }, onDismiss = { showTimePicker = false })
     }
 
     if (showDeleteDialog && existingActivity != null) {
-        val hasSeries = !existingActivity.seriesId.isNullOrBlank()
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            containerColor = colors.surface,
-            title = {
-                Text(
-                    text = stringResource(R.string.form_delete_confirm_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = colors.ink,
-                )
-            },
-            text = {
-                Text(
-                    text = stringResource(
-                        if (hasSeries) R.string.form_delete_series_confirm_body
-                        else R.string.form_delete_confirm_body
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.muted,
-                )
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (hasSeries) {
-                        OutlinedButton(
-                            onClick = {
-                                showDeleteDialog = false
-                                onDeleteExisting(existingActivity.id, existingActivity.seriesId, true) { r ->
-                                    r.onSuccess { onDismiss() }.onFailure { formError = it.message }
-                                }
-                            },
-                            border = BorderStroke(1.dp, colors.dangerBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.dangerText),
-                        ) {
-                            Text(stringResource(R.string.form_delete_all_series))
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            showDeleteDialog = false
-                            onDeleteExisting(existingActivity.id, existingActivity.seriesId, false) { r ->
-                                r.onSuccess { onDismiss() }.onFailure { formError = it.message }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.danger,
-                            contentColor = colors.surface,
-                        ),
-                    ) {
-                        Text(
-                            stringResource(
-                                if (hasSeries) R.string.form_delete_only_this else R.string.action_delete
-                            )
-                        )
-                    }
+        ActivityFormDeleteDialog(
+            existingActivity = existingActivity,
+            onDelete = { wholeSeries ->
+                showDeleteDialog = false
+                onDeleteExisting(existingActivity.id, existingActivity.seriesId, wholeSeries) { r ->
+                    r.onSuccess { onDismiss() }.onFailure { formError = it.message }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(R.string.form_cancel), color = colors.muted)
-                }
-            },
+            onDismiss = { showDeleteDialog = false },
         )
     }
 }
 
 @Composable
-private fun SelectablePillChip(
+internal fun SelectablePillChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1707,7 +606,7 @@ private fun SelectablePillChip(
 }
 
 @Composable
-private fun formFieldColors() = OutlinedTextFieldDefaults.colors(
+internal fun formFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = ApptividadesThemeDefaults.colors.surface,
     unfocusedContainerColor = ApptividadesThemeDefaults.colors.surface,
     focusedBorderColor = ApptividadesThemeDefaults.colors.ink,

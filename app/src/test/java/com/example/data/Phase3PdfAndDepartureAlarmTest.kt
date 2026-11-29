@@ -454,7 +454,9 @@ class Phase3PdfAndDepartureAlarmTest {
             }
             .build()
 
-        val store = LoginHistoryStore(context, mockClient)
+        val privacy = SessionDataStore(context)
+        privacy.setResolveExternalIpInHistory(true)
+        val store = LoginHistoryStore(context, mockClient, privacy)
         store.clearHistory()
 
         store.recordEvent(

@@ -353,6 +353,14 @@ object NotificationHelper {
         }
     }
 
+    /** Removes the prepare, leave, late and contingency notices of one activity. */
+    fun cancelTripNotifications(context: Context, activityId: String) {
+        runCatching {
+            val manager = NotificationManagerCompat.from(context)
+            (1..4).forEach { manager.cancel(notificationId(activityId, it)) }
+        }
+    }
+
     fun postDailySummaryNotification(
         context: Context,
         summaryLines: String,
@@ -574,11 +582,15 @@ object NotificationHelper {
         venueName: String?,
         latitude: Double?,
         longitude: Double?,
+        originLatitude: Double? = null,
+        originLongitude: Double? = null,
     ): Intent? {
         val url = com.example.domain.rules.NavigationUrlBuilder.googleMapsDirectionsUrl(
             venueName = venueName,
             latitude = latitude,
             longitude = longitude,
+            originLatitude = originLatitude,
+            originLongitude = originLongitude,
         ) ?: return null
         return Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -605,8 +617,16 @@ object NotificationHelper {
         venueName: String?,
         latitude: Double?,
         longitude: Double?,
+        originLatitude: Double? = null,
+        originLongitude: Double? = null,
     ) {
-        val intent = buildGoogleMapsIntent(venueName, latitude, longitude) ?: return
+        val intent = buildGoogleMapsIntent(
+            venueName,
+            latitude,
+            longitude,
+            originLatitude,
+            originLongitude,
+        ) ?: return
         runCatching { context.startActivity(intent) }
     }
 

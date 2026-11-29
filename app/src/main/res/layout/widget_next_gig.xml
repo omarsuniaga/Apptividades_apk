@@ -6,7 +6,7 @@
     android:background="@drawable/widget_next_gig_bg"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="8dp">
 
     <TextView
         android:id="@+id/widget_eyebrow"
@@ -46,7 +46,7 @@
         android:id="@+id/widget_datetime"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="#E5E7EB"
@@ -58,7 +58,7 @@
         android:id="@+id/widget_departure_pill"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="2dp"
         android:background="@drawable/widget_departure_pill_bg"
         android:ellipsize="end"
         android:maxLines="1"
@@ -71,4 +71,12 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent" android:layout_height="6dp" android:progressTint="#F59E0B"
+        android:visibility="gone" />
+    <TextView android:id="@+id/widget_steps" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="10sp" android:maxLines="1" android:textColor="#D1D5DB" android:visibility="gone" />
+    <TextView android:id="@+id/widget_trip_action" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="5dp" android:gravity="center" android:background="@drawable/widget_departure_pill_bg"
+        android:textStyle="bold" android:textSize="13sp" android:textColor="#FBBF24" android:visibility="gone" />
 </LinearLayout>
