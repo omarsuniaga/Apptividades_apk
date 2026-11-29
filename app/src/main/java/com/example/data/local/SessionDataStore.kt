@@ -372,6 +372,7 @@ class SessionDataStore(
                     put("leaveAtEpochMillis", item.leaveAtEpochMillis)
                     put("estimatedArrivalTime", item.estimatedArrivalTime.toString())
                     put("isOsrmEstimated", item.isOsrmEstimated)
+                    put("journeyDestination", item.journeyDestination)
                     put("alarmsScheduled", item.alarmsScheduled)
                     item.supplierName?.let { put("supplierName", it) }
                     item.description?.let { put("description", it) }
@@ -573,6 +574,7 @@ class SessionDataStore(
                     prepareAtEpochMillis = obj.getLong("prepareAtEpochMillis"),
                     leaveAtEpochMillis = obj.getLong("leaveAtEpochMillis"),
                     estimatedArrivalTime = LocalTime.parse(obj.getString("estimatedArrivalTime")),
+                    journeyDestination = obj.optString("journeyDestination", ""),
                     isOsrmEstimated = obj.optBoolean("isOsrmEstimated", false),
                     alarmsScheduled = obj.optBoolean("alarmsScheduled", false),
                     supplierName = supplierName,

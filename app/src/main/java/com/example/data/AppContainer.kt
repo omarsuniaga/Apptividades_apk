@@ -123,12 +123,16 @@ class AppContainer(context: Context) {
 
     val widgetSyncPort: WidgetSyncPort = object : WidgetSyncPort {
         override fun updateNextGigWidget(
+            settings: com.example.domain.model.LabSettings,
+            routes: Map<String, com.example.domain.model.CachedActivityRoute>,
+            timings: Map<String, com.example.domain.model.ActivityTimelineOverride>,
             activities: List<Activity>,
             departures: Map<String, ScheduledDeparture>,
             today: LocalDate,
             venueDisplay: (String) -> String,
             supplierDisplay: (String) -> String,
         ) {
+            com.example.journey.WidgetAgenda.save(appContext, activities, settings, routes, timings, departures, today, venueDisplay, supplierDisplay)
             val snapshot = NextGigWidgetStore.computeSnapshot(
                 activities = activities,
                 scheduledDepartures = departures,
@@ -141,6 +145,8 @@ class AppContainer(context: Context) {
         }
 
         override fun clearNextGigWidget() {
+            com.example.journey.WidgetAgenda.clear(appContext)
+            appContext.stopService(android.content.Intent(appContext, com.example.journey.TripLocationService::class.java))
             NextGigWidgetStore.clearAndRefresh(appContext)
         }
     }

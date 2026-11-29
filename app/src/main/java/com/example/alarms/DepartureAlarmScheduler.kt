@@ -207,13 +207,15 @@ class DepartureAlarmScheduler(
             } else {
                 null
             }
-            val isOsrmEstimated = resolvedRoute?.fromOsrm == true
+            val learnedMinutes = com.example.journey.JourneyStore.mean(context, act.ownerId,
+                com.example.journey.JourneyStore.route(act, settings, resolvedRoute))
+            val isOsrmEstimated = learnedMinutes == null && resolvedRoute?.fromOsrm == true
             val distanceKm = resolvedRoute?.distanceKm
 
             val schedule = DepartureTimeCalculator.calculateFromTimeline(
                 eventDate = act.eventDate,
                 eventTime = eventTime,
-                travelMinutes = routeTravelMinutes,
+                travelMinutes = learnedMinutes ?: routeTravelMinutes,
                 settings = settings,
                 override = override,
             )
@@ -242,6 +244,7 @@ class DepartureAlarmScheduler(
 
             var armedNow = previous?.alarmsScheduled == true && within24h
             val baseEntry = ScheduledDeparture(
+                journeyDestination = com.example.journey.JourneyStore.destination(act),
                 activityId = act.id,
                 venueName = act.venueName,
                 supplierName = act.supplierName,
@@ -466,13 +469,17 @@ class DepartureAlarmScheduler(
         } else {
             null
         }
-        val isOsrm = resolvedRoute?.fromOsrm == true
+        val learnedMinutes = sessionDataStore.loadSession()?.userId?.let { owner ->
+            if (entry.journeyDestination.isBlank()) null else com.example.journey.JourneyStore.mean(context, owner,
+                com.example.journey.JourneyStore.route(origin.latitude, origin.longitude, entry.journeyDestination))
+        }
+        val isOsrm = learnedMinutes == null && resolvedRoute?.fromOsrm == true
         val distanceKm = resolvedRoute?.distanceKm ?: entry.distanceKm
 
         val schedule = DepartureTimeCalculator.calculateFromTimeline(
             eventDate = entry.eventDate,
             eventTime = entry.eventTime,
-            travelMinutes = routeTravelMinutes,
+            travelMinutes = learnedMinutes ?: routeTravelMinutes,
             settings = settings,
             override = override,
         )

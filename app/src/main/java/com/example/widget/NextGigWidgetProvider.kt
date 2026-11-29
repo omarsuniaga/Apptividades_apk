@@ -1,5 +1,8 @@
 package com.example.widget
 
+import android.app.AlarmManager
+import com.example.journey.*
+import java.time.LocalDateTime
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -66,6 +69,12 @@ object NextGigWidgetStore {
             .firstOrNull()
             ?: return NextGigWidgetSnapshot(signedIn = true, hasGig = false)
 
+        return snapshotFor(next, today, scheduledDepartures[next.id], venueNameResolver, supplierNameResolver)
+    }
+
+    internal fun snapshotFor(next: Activity, today: LocalDate, departure: ScheduledDeparture?,
+                             venueNameResolver: (String) -> String = { it },
+                             supplierNameResolver: (String) -> String = { it }): NextGigWidgetSnapshot {
         val isToday = next.eventDate == today
         val venue = venueNameResolver(next.venueName).ifBlank { next.venueName }
         val supplier = supplierNameResolver(next.supplierName).ifBlank { next.supplierName }
@@ -87,7 +96,6 @@ object NextGigWidgetStore {
         val timePart = next.eventTime?.let { DominicanFormatter.formatTime12h(it) } ?: "Hora por definir"
         val dateTimeLabel = "$datePart · $timePart"
 
-        val departure = scheduledDepartures[next.id]
         val departureLabel = if (departure != null) {
             val leaveTime = Instant.ofEpochMilli(departure.leaveAtEpochMillis)
                 .atZone(SANTO_DOMINGO_ZONE)
@@ -170,8 +178,12 @@ class NextGigWidgetProvider : AppWidgetProvider() {
             context: Context,
             manager: AppWidgetManager,
             widgetId: Int,
-            snapshot: NextGigWidgetSnapshot,
+            cached: NextGigWidgetSnapshot,
         ) {
+            val now = LocalDateTime.now(SANTO_DOMINGO_ZONE)
+            val frame = if (cached.signedIn) WidgetAgenda.frame(context, now) else null
+            val snapshot = frame?.snapshot ?: if (cached.signedIn && WidgetAgenda.initialized(context))
+                NextGigWidgetSnapshot(signedIn = true) else cached
             val views = RemoteViews(context.packageName, R.layout.widget_next_gig)
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -229,6 +241,43 @@ class NextGigWidgetProvider : AppWidgetProvider() {
                 }
             }
 
+            val live = frame?.live
+            views.setViewVisibility(R.id.widget_progress, if (live != null) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_steps, if (live != null) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_trip_action, View.GONE)
+            if (frame != null && live != null) {
+                val trip = frame.trip
+                views.setTextViewText(R.id.widget_eyebrow, TripActions.status(live, trip))
+                views.setProgressBar(R.id.widget_progress, 1000, (live.progressFraction * 1000).toInt(), false)
+                if (trip.start > 0 && trip.end == 0L) {
+                    val elapsed = ((System.currentTimeMillis() - trip.start) / 60000).coerceAtLeast(0)
+                    val source = if (trip.progress >= 0 && System.currentTimeMillis() - trip.fix in 0..120000L) "GPS" else "estimado"
+                    views.setTextViewText(R.id.widget_datetime, "${elapsed} min de viaje · avance $source")
+                }
+                val steps = listOf("Prep", "Salida", "Montaje", "Show", "Libre")
+                val labels = android.text.SpannableString(steps.joinToString("     "))
+                val active = steps[live.phase.stepIndex]
+                val at = labels.toString().indexOf(active)
+                labels.setSpan(android.text.style.ForegroundColorSpan(0xffffb42a.toInt()), at, at + active.length, 0)
+                views.setTextViewText(R.id.widget_steps, labels)
+                views.setViewVisibility(R.id.widget_subtitle, View.GONE)
+                views.setViewVisibility(R.id.widget_departure_pill, View.GONE)
+                if (trip.end == 0L && live.phase != com.example.domain.rules.LiveStagePhase.COMPLETED) {
+                    val action = if (trip.start > 0) "arrive" else "depart"
+                    val intent = Intent(context, TripWidgetReceiver::class.java).setAction(action)
+                        .setData(android.net.Uri.Builder().scheme("apptividades").authority("journey")
+                            .appendPath(frame.plan.owner).appendPath(frame.plan.id).build())
+                        .putExtra("owner", frame.plan.owner).putExtra("id", frame.plan.id)
+                    views.setTextViewText(R.id.widget_trip_action, if (trip.start > 0) "Ya llegué" else "Ya salí")
+                    views.setViewVisibility(R.id.widget_trip_action, View.VISIBLE)
+                    views.setOnClickPendingIntent(R.id.widget_trip_action, PendingIntent.getBroadcast(context,
+                        widgetId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                }
+                val tick = PendingIntent.getBroadcast(context, 0,
+                    Intent(context, TripWidgetReceiver::class.java).setAction("refresh"), PendingIntent.FLAG_IMMUTABLE)
+                context.getSystemService(AlarmManager::class.java).set(AlarmManager.RTC,
+                    System.currentTimeMillis() + 60000L, tick)
+            }
             manager.updateAppWidget(widgetId, views)
         }
     }

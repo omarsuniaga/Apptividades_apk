@@ -164,6 +164,7 @@ data class ScheduledDeparture(
     val description: String? = null,
     val contingencyAtEpochMillis: Long? = null,
     val contingencyFinalAtEpochMillis: Long? = null,
+    val journeyDestination: String = "",
 ) {
     val hasCoordinates: Boolean get() = latitude != null && longitude != null
 }
