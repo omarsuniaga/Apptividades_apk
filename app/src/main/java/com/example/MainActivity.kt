@@ -74,6 +74,7 @@ import com.example.domain.rules.PdfBrandAssets
 import com.example.domain.rules.QuoteCalculator
 import com.example.domain.rules.QuotePdfGenerator
 import com.example.domain.rules.SupplierMessagePreset
+import com.example.ui.components.FixedRenewalDialog
 import com.example.ui.components.ApptividadesBottomBar
 import com.example.ui.components.MainTab
 import com.example.ui.components.PdfPreviewDialog
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
                     accountDeletionPort = appContainer.accountDeletionPort,
                     widgetSyncPort = appContainer.widgetSyncPort,
                     groqAiPort = appContainer.groqAiPort,
+                    fixedSeriesPromptPort = appContainer.fixedSeriesPromptPort,
                 )
             )
             val funnelVm: QuoteFunnelViewModel = viewModel(
@@ -1331,6 +1333,16 @@ private fun ApptividadesSignedInShell(
                             cb,
                         )
                     },
+                    onConvertToFixedSeries = { id, draft, dates, route, cb ->
+                        viewModel.convertToFixedSeries(
+                            activityId = id,
+                            draft = draft,
+                            extraDates = dates,
+                            cachedRoute = route,
+                            timingOverride = dataState.activityTimings[id],
+                            onResult = cb,
+                        )
+                    },
                     onDeleteExisting = viewModel::deleteActivity,
                     savedVenues = dataState.allSavedVenues,
                     initialCachedRoute = dataState.activityRoutes[overlay.activity.id],
@@ -1463,6 +1475,14 @@ private fun ApptividadesSignedInShell(
                         quickMessageRequest = target to SupplierMessagePreset.DELAY
                     }
                 },
+            )
+        }
+
+        // Start of month: ask whether last month's fixed activities continue
+        dataState.fixedRenewalPrompt?.let { prompt ->
+            FixedRenewalDialog(
+                prompt = prompt,
+                onConfirm = { keep -> viewModel.resolveFixedRenewal(keep) },
             )
         }
 
