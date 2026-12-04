@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.Activity
+import com.example.domain.model.ActivityType
 import com.example.domain.model.ActivityFinancialRecord
 import com.example.domain.model.CachedActivityRoute
 import com.example.domain.model.PaymentStatus
@@ -418,6 +419,11 @@ private fun MonthCalendarCard(
                     color = colors.success,
                     label = stringResource(R.string.agenda_legend_paid),
                 )
+                LegendDotItem(
+                    color = colors.muted,
+                    label = stringResource(R.string.agenda_fixed_badge),
+                    square = true,
+                )
             }
         }
     }
@@ -497,10 +503,12 @@ private fun CalendarDayCell(
                                 else -> colors.accent
                             }
                         }
+                        // Fixed ("fija") activities use a square marker so recurring gigs stand out.
+                        val isFixed = gig.activityType == ActivityType.FIJO
                         Box(
                             modifier = Modifier
-                                .size(4.5.dp)
-                                .clip(CircleShape)
+                                .size(if (isFixed) 5.dp else 4.5.dp)
+                                .clip(if (isFixed) RoundedCornerShape(1.dp) else CircleShape)
                                 .background(dotColor),
                         )
                     }
@@ -536,7 +544,7 @@ private fun CalendarDayCell(
 }
 
 @Composable
-private fun LegendDotItem(color: Color, label: String) {
+private fun LegendDotItem(color: Color, label: String, square: Boolean = false) {
     val colors = ApptividadesThemeDefaults.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -545,7 +553,7 @@ private fun LegendDotItem(color: Color, label: String) {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .clip(CircleShape)
+                .clip(if (square) RoundedCornerShape(2.dp) else CircleShape)
                 .background(color),
         )
         Text(
@@ -590,7 +598,9 @@ private fun AgendaDayActivityCard(
         else -> Triple(stringResource(R.string.status_por_cobrar), colors.accentSoft, colors.accentHover)
     }
 
+    val fixedLabel = stringResource(R.string.agenda_fixed_badge)
     val subline = buildList {
+        if (activity.activityType == ActivityType.FIJO) add(fixedLabel)
         if (supplierDisplay.isNotBlank()) add(supplierDisplay)
         add(DominicanFormatter.formatMoney(activity.amount, activity.currency))
     }.joinToString(" · ")

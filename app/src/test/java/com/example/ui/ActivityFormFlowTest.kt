@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.example.domain.model.Activity
 import com.example.domain.model.ActivityDraft
+import com.example.domain.model.ActivityType
 import com.example.domain.model.CachedActivityRoute
 import com.example.domain.model.Currency
 import com.example.domain.model.LabSettings
@@ -256,5 +257,93 @@ class ActivityFormFlowTest {
         assertEquals("Blvd. Zona Hotelera, Cap Cana", capturedDraft?.venueAddress)
         assertNull(capturedDraft?.latitude)
         assertNull(capturedDraft?.longitude)
+    }
+
+    @Test
+    fun `new fixed activity repeats on the same weekday until the end of the month`() {
+        var capturedWeeks = 0
+        composeTestRule.setContent {
+            ApptividadesTheme {
+                ActivityFormScreen(
+                    existingActivity = null,
+                    initialDate = LocalDate.of(2026, 12, 8), // Tuesday -> 8, 15, 22, 29
+                    defaultCurrency = Currency.DOP,
+                    frequentSuppliers = emptyList(),
+                    venueSuggestions = emptyList(),
+                    isMutating = false,
+                    usualRateProvider = { _, _ -> null },
+                    conflictChecker = { _, _, _, _, _ -> null },
+                    onDismiss = {},
+                    onSaveNew = { _, weeks, _, onResult ->
+                        capturedWeeks = weeks
+                        onResult(Result.success(Unit))
+                    },
+                    onUpdateExisting = { _, _, _, _, _, _ -> },
+                    onDeleteExisting = { _, _, _, _ -> },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("form_fixed_repeat_switch").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("form_venue_input").performScrollTo().performTextInput("Hotel Paradisus")
+        composeTestRule.onNodeWithTag("form_save_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(4, capturedWeeks)
+    }
+
+    @Test
+    fun `existing fixed activity without series can be converted and copied to the rest of the month`() {
+        val existing = Activity(
+            id = "act-1",
+            ownerId = "owner",
+            supplierName = "Crisbel",
+            title = "Crisbel",
+            activityType = ActivityType.FIJO,
+            eventDate = LocalDate.of(2026, 12, 8),
+            eventTime = LocalTime.of(19, 0),
+            venueName = "Hotel Paradisus",
+            amount = BigDecimal("6000"),
+            currency = Currency.DOP,
+        )
+        var convertedId: String? = null
+        var convertedDates: List<LocalDate> = emptyList()
+        var plainUpdate = false
+
+        composeTestRule.setContent {
+            ApptividadesTheme {
+                ActivityFormScreen(
+                    existingActivity = existing,
+                    initialDate = existing.eventDate,
+                    defaultCurrency = Currency.DOP,
+                    frequentSuppliers = emptyList(),
+                    venueSuggestions = emptyList(),
+                    isMutating = false,
+                    usualRateProvider = { _, _ -> null },
+                    conflictChecker = { _, _, _, _, _ -> null },
+                    onDismiss = {},
+                    onSaveNew = { _, _, _, _ -> },
+                    onUpdateExisting = { _, _, _, _, _, onResult ->
+                        plainUpdate = true
+                        onResult(Result.success(Unit))
+                    },
+                    onDeleteExisting = { _, _, _, _ -> },
+                    onConvertToFixedSeries = { id, _, dates, _, onResult ->
+                        convertedId = id
+                        convertedDates = dates
+                        onResult(Result.success(Unit))
+                    },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        // Already fixed: conversion is opt-in, so turn the switch on.
+        composeTestRule.onNodeWithTag("form_fixed_repeat_switch").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("form_save_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(false, plainUpdate)
+        assertEquals("act-1", convertedId)
+        assertEquals(listOf(15, 22, 29).map { LocalDate.of(2026, 12, it) }, convertedDates)
     }
 }

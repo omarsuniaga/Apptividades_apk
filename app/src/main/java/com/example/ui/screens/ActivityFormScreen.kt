@@ -87,6 +87,7 @@ import com.example.domain.model.Activity
 import com.example.domain.model.ActivityDraft
 import com.example.domain.model.ActivityFinancialRecord
 import com.example.domain.model.ActivityTimelineOverride
+import com.example.domain.model.ActivityType
 import com.example.domain.model.CachedActivityRoute
 import com.example.domain.model.Currency
 import com.example.domain.model.GigCategory
@@ -95,6 +96,7 @@ import com.example.domain.model.PaymentStatus
 import com.example.domain.model.Venue
 import com.example.domain.rules.CurrencyConverter
 import com.example.domain.rules.DominicanFormatter
+import com.example.domain.rules.FixedActivityPlanner
 import com.example.domain.rules.FrequentSupplier
 import com.example.domain.rules.NameNormalizer
 import com.example.domain.rules.SavedVenueSuggestion
@@ -110,6 +112,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
+import java.time.format.TextStyle
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -145,6 +149,7 @@ fun ActivityFormScreen(
     initialFinancialRecord: ActivityFinancialRecord = ActivityFinancialRecord(),
     today: LocalDate = DominicanFormatter.todaySantoDomingo(),
     onFinancialRecordChanged: (ActivityFinancialRecord) -> Unit = {},
+    onConvertToFixedSeries: ((String, ActivityDraft, List<LocalDate>, CachedActivityRoute?, (Result<Unit>) -> Unit) -> Unit)? = null,
 ) {
     val colors = ApptividadesThemeDefaults.colors
     val isEditing = existingActivity != null
@@ -271,6 +276,11 @@ fun ActivityFormScreen(
     var repeatWeekly by remember(existingActivity?.id) { mutableStateOf(false) }
     var repeatWeeks by remember(existingActivity?.id) { mutableIntStateOf(4) }
     var updateWholeSeries by remember(existingActivity?.id) { mutableStateOf(false) }
+    // Fixed activities repeat on the same weekday until the end of the month.
+    // When editing, default ON only if the user is converting a non-fixed activity.
+    var fixedRepeatInMonth by remember(existingActivity?.id) {
+        mutableStateOf(existingActivity == null || existingActivity.activityType != ActivityType.FIJO)
+    }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -331,6 +341,12 @@ fun ActivityFormScreen(
     val validationVenueMsg = stringResource(R.string.form_validation_venue)
     val validationAmountMsg = stringResource(R.string.form_validation_amount)
 
+    val isFixedCategory = selectedCategory == GigCategory.ACTIVIDAD_FIJA
+    val fixedMonthDates = remember(eventDate) { FixedActivityPlanner.remainingDatesInMonth(eventDate) }
+    val canConvertExistingToFixed = isEditing && existingActivity?.seriesId.isNullOrBlank() && onConvertToFixedSeries != null
+    val showFixedRepeatCard = isFixedCategory && (!isEditing || canConvertExistingToFixed)
+    val fixedExtraDates = fixedMonthDates.drop(1)
+
     fun submitForm() {
         val cleanVenue = venueName.trim()
         if (cleanVenue.isEmpty()) {
@@ -388,7 +404,14 @@ fun ActivityFormScreen(
         }
 
         if (existingActivity == null) {
-            onSaveNew(draft, if (repeatWeekly) repeatWeeks else 1, routeToPersist, callback)
+            val weeks = when {
+                isFixedCategory -> if (fixedRepeatInMonth) fixedMonthDates.size else 1
+                repeatWeekly -> repeatWeeks
+                else -> 1
+            }
+            onSaveNew(draft, weeks, routeToPersist, callback)
+        } else if (canConvertExistingToFixed && isFixedCategory && fixedRepeatInMonth && fixedExtraDates.isNotEmpty()) {
+            onConvertToFixedSeries?.invoke(existingActivity.id, draft, fixedExtraDates, routeToPersist, callback)
         } else {
             onUpdateExisting(
                 existingActivity.id,
@@ -1327,8 +1350,62 @@ fun ActivityFormScreen(
                     }
                 }
 
-                // Weekly series creation (only when creating new)
-                if (!isEditing) {
+                // Fixed activity: repeat on the same weekday until the end of the month
+                if (showFixedRepeatCard) {
+                    val spanish = Locale("es", "DO")
+                    val dayName = eventDate.dayOfWeek.getDisplayName(TextStyle.FULL, spanish)
+                    val datesLabel = fixedMonthDates.joinToString(", ") { it.dayOfMonth.toString() } +
+                        " de " + eventDate.month.getDisplayName(TextStyle.FULL, spanish)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.line),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (isEditing) R.string.form_fixed_convert_title else R.string.form_fixed_repeat_title,
+                                        dayName,
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.ink,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = fixedRepeatInMonth,
+                                    onCheckedChange = { fixedRepeatInMonth = it },
+                                    enabled = fixedExtraDates.isNotEmpty(),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = colors.surface,
+                                        checkedTrackColor = colors.accent,
+                                    ),
+                                    modifier = Modifier.testTag("form_fixed_repeat_switch"),
+                                )
+                            }
+                            Text(
+                                text = if (fixedExtraDates.isEmpty()) {
+                                    stringResource(R.string.form_fixed_repeat_last_week, dayName)
+                                } else {
+                                    stringResource(R.string.form_fixed_repeat_dates, datesLabel)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.muted,
+                            )
+                        }
+                    }
+                }
+
+                // Weekly series creation (only when creating new, non-fixed)
+                if (!isEditing && !isFixedCategory) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = colors.surface,

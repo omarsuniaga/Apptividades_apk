@@ -74,6 +74,17 @@ interface ActivityRepository {
     suspend fun fetchAllActivities(ownerId: String): Result<List<Activity>>
     suspend fun createActivity(ownerId: String, draft: ActivityDraft): Result<Activity>
     suspend fun createWeeklySeries(ownerId: String, draft: ActivityDraft, repeatWeeks: Int): Result<List<Activity>>
+
+    /** Inserts one copy of [draft] per date, all sharing [seriesId]. */
+    suspend fun createActivitiesOnDates(
+        ownerId: String,
+        draft: ActivityDraft,
+        dates: List<LocalDate>,
+        seriesId: String,
+    ): Result<List<Activity>>
+
+    /** Attaches an existing activity to a series and marks it as fixed ("fijo"). */
+    suspend fun linkActivityToSeries(ownerId: String, activityId: String, seriesId: String): Result<Unit>
     suspend fun updateActivity(ownerId: String, activityId: String, draft: ActivityDraft): Result<Activity>
     suspend fun updateSeries(ownerId: String, seriesId: String, draft: ActivityDraft): Result<List<Activity>>
     suspend fun markActivitiesPaid(ownerId: String, activityIds: List<String>): Result<Unit>
@@ -185,6 +196,12 @@ interface PrivacyPreferencesPort {
     suspend fun setThemeMode(mode: AppThemeMode)
     suspend fun setDefaultUsdToDopRate(rate: BigDecimal) {}
     suspend fun setConvertMixedCurrencies(enabled: Boolean) {}
+}
+
+/** Remembers, per user, the last month in which the "¿se mantienen las fijas?" question was handled. */
+interface FixedSeriesPromptPort {
+    suspend fun lastPromptedMonth(ownerId: String): java.time.YearMonth?
+    suspend fun markPrompted(ownerId: String, month: java.time.YearMonth)
 }
 
 interface ActivityFinancePort {
