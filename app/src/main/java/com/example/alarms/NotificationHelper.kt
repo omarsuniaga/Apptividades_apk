@@ -26,6 +26,7 @@ object NotificationHelper {
     const val CHANNEL_SUMMARY = "apptividades_summary"
     const val CHANNEL_QUOTES = "apptividades_quotes"
     const val CHANNEL_CRM = "apptividades_crm"
+    const val CHANNEL_AGENDA_GAPS = "apptividades_agenda_gaps"
 
     const val EXTRA_OPEN_TAB = "extra_open_tab"
     const val EXTRA_QUICK_MESSAGE_ACTIVITY_ID = "extra_quick_message_activity_id"
@@ -111,8 +112,17 @@ object NotificationHelper {
             lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
         }
 
+        val agendaGapsChannel = NotificationChannel(
+            CHANNEL_AGENDA_GAPS,
+            context.getString(R.string.channel_agenda_gaps_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = context.getString(R.string.channel_agenda_gaps_desc)
+        }
+
         manager.createNotificationChannels(
             listOf(
+                agendaGapsChannel,
                 crmChannel,
                 quotesChannel,
                 departureChannel,
@@ -464,6 +474,42 @@ object NotificationHelper {
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId(accountKey, 8004), notification)
+        }
+    }
+
+    /** Weekly "you have free weekends to offer" notification. */
+    fun postAgendaGapNotification(
+        context: Context,
+        freeWeekends: Int,
+        firstWeekendLabel: String,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val openGapsIntent = openAppPendingIntent(
+            context = context,
+            requestCode = 8005,
+            openTabRoute = com.example.ROUTE_AGENDA_GAPS,
+        )
+        val body = context.resources.getQuantityString(
+            R.plurals.notif_agenda_gaps_body,
+            freeWeekends,
+            freeWeekends,
+            firstWeekendLabel,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_AGENDA_GAPS)
+            .setSmallIcon(R.drawable.ic_notif_alarm)
+            .setContentTitle(context.getString(R.string.notif_agenda_gaps_title))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(openGapsIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(8005, notification)
         }
     }
 

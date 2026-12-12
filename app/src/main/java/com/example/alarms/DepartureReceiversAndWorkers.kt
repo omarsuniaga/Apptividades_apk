@@ -10,6 +10,7 @@ import com.example.data.AppContainer
 import com.example.data.local.SessionDataStore
 import com.example.domain.model.SANTO_DOMINGO_ZONE
 import com.example.domain.model.ScheduledDeparture
+import com.example.domain.rules.AgendaGapText
 import com.example.domain.rules.ContingencyEvaluator
 import com.example.domain.rules.ContingencyState
 import com.example.domain.rules.DepartureTimeCalculator
@@ -439,6 +440,22 @@ internal object DailySummaryRunner {
                 NotificationHelper.postReceivablesReminderNotification(
                     context = appContext,
                     overdueAmountText = overdue,
+                )
+            }
+        }
+
+        // 2b. CHANNEL_AGENDA_GAPS: Monday reminder of free weekends to offer (only with fresh data)
+        if (today.dayOfWeek == DayOfWeek.MONDAY) {
+            val gaps = dataStore.loadAgendaGapSnapshot()
+            if (gaps != null && gaps.shouldNotify(today)) {
+                val first = gaps.firstWeekendStart
+                val label = first?.let {
+                    "${AgendaGapText.weekdayName(it)} ${it.dayOfMonth} de ${AgendaGapText.monthName(it.month)}"
+                }.orEmpty()
+                NotificationHelper.postAgendaGapNotification(
+                    context = appContext,
+                    freeWeekends = gaps.freeWeekends,
+                    firstWeekendLabel = label,
                 )
             }
         }

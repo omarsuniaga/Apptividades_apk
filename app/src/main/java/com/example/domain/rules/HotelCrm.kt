@@ -315,6 +315,16 @@ object CrmMessageBuilder {
         }
     }
 
+    /** Offers the free days of a weekend to a hotel or client. */
+    fun buildGapOffer(account: CrmAccount, weekend: WeekendGap): String {
+        val greetingName = account.contactPerson.trim().ifBlank { account.displayName.trim() }
+        val greeting = if (greetingName.isNotEmpty()) "Hola $greetingName," else "Hola,"
+        val days = AgendaGapText.describeFreeDays(weekend.freeDays, weekend.isFullyFree)
+        val place = if (account.type == CrmAccountType.HOTEL) " en ${account.displayName}" else ""
+        return "$greeting espero que estés muy bien. Tengo disponible $days por si tienes algún evento o " +
+            "actividad$place en la que pueda apoyarte con música en vivo. ¡Saludos!"
+    }
+
     /** Message tailored to why the account was recommended; falls back to the stage message. */
     fun buildForRecommendation(rec: Recommendation, account: CrmAccount, issuerName: String): String {
         val greetingName = account.contactPerson.trim().ifBlank { account.displayName.trim() }

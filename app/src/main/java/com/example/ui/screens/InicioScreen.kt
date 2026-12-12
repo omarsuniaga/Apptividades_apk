@@ -90,6 +90,8 @@ import com.example.domain.rules.MonthOverview
 import com.example.domain.rules.ReceivableGroup
 import com.example.domain.rules.SupplierMessagePreset
 import com.example.ui.components.EmptyStateCard
+import com.example.domain.rules.AgendaGapReport
+import com.example.ui.components.AgendaGapAlertCard
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LiveStageCard
 import com.example.ui.components.LoadingStateBlock
@@ -125,6 +127,8 @@ fun InicioScreen(
     onOpenQuoteFunnel: () -> Unit = {},
     onOpenGigRequests: () -> Unit = {},
     onOpenCrm: () -> Unit = {},
+    gapAlert: AgendaGapReport? = null,
+    onOpenAgendaGaps: () -> Unit = {},
     onOpenAiAnalyst: () -> Unit = {},
 ) {
     val colors = ApptividadesThemeDefaults.colors
@@ -393,6 +397,27 @@ fun InicioScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
+                                            text = stringResource(R.string.nav_agenda_gaps),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = colors.ink,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CalendarMonth,
+                                            contentDescription = null,
+                                            tint = colors.accentHover,
+                                        )
+                                    },
+                                    onClick = {
+                                        showQuickMenu = false
+                                        onOpenAgendaGaps()
+                                    },
+                                    modifier = Modifier.testTag("inicio_menu_agenda_gaps"),
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
                                             text = stringResource(R.string.nav_reports),
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                             color = colors.ink,
@@ -549,6 +574,13 @@ fun InicioScreen(
                             overdueGroups = receivables.overdueGroups,
                             onOpenCobros = onOpenCobros,
                         )
+                    }
+                }
+
+                // Free weekends in the next weeks (only when there is enough agenda to say so)
+                if (gapAlert != null) {
+                    item(key = "inicio_gap_alert") {
+                        AgendaGapAlertCard(report = gapAlert, onOpen = onOpenAgendaGaps)
                     }
                 }
 
