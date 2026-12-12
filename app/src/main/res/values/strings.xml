@@ -1067,4 +1067,27 @@
     <string name="hotelseason_change_up">▲ %1$d%%</string>
     <string name="hotelseason_change_down">▼ %1$d%%</string>
     <string name="hotelseason_only_high">Solo temporada alta</string>
+    <!-- CRM: recomendaciones -->
+    <string name="crm_reco_title">Recomendaciones para esta semana</string>
+    <string name="crm_reco_subtitle">Basadas en tu agenda, tus temporadas y tus contactos.</string>
+    <string name="crm_reco_up_to_date">Sin recomendaciones por ahora: estás al día con tus contactos.</string>
+    <string name="crm_reco_more">Ver %1$d más</string>
+    <string name="crm_reco_less">Ver menos</string>
+    <string name="crm_reco_type_offer">Ofrecer fecha</string>
+    <string name="crm_reco_type_quote">Cotización</string>
+    <string name="crm_reco_type_scheduled">Contacto programado</string>
+    <string name="crm_reco_type_reconnect">Reconectar</string>
+    <string name="crm_reco_type_recover">Recuperar</string>
+    <string name="crm_reco_type_low_season">Temporada baja</string>
+    <string name="crm_reco_type_prospect">Prospecto</string>
+    <string name="crm_reco_reason_offer">%1$s va flojo: te faltan %2$s para lo habitual. El año pasado trabajaste aquí en ese mes (%3$s).</string>
+    <string name="crm_reco_reason_quote">Toca dar seguimiento a la cotización %1$s (%2$s).</string>
+    <string name="crm_reco_reason_scheduled_today">Tenías programado contactarlo hoy.</string>
+    <string name="crm_reco_reason_scheduled_overdue">Tenías programado contactarlo hace %1$d días.</string>
+    <string name="crm_reco_reason_reconnect">Hace %1$d días que no tocas ahí y no lo contactas.</string>
+    <string name="crm_reco_reason_reconnect_value">Hace %1$d días que no tocas ahí y no lo contactas. En los últimos 12 meses te dejó %2$s.</string>
+    <string name="crm_reco_reason_recover">Bajó %1$d%% frente a los 12 meses anteriores (%2$s menos). Conviene retomar el contacto.</string>
+    <string name="crm_reco_reason_low">El %1$d%% de sus ingresos es de temporada alta. Ofrécele fechas en temporada baja.</string>
+    <string name="crm_reco_reason_low_month">El %1$d%% de sus ingresos es de temporada alta. Ofrécele fechas en temporada baja, por ejemplo %2$s.</string>
+    <string name="crm_reco_reason_prospect">Lo agregaste como prospecto y aún no lo contactas.</string>
 </resources>

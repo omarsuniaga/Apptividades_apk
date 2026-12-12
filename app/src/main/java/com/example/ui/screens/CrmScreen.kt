@@ -76,6 +76,8 @@ import com.example.domain.rules.CrmMessageBuilder
 import com.example.domain.rules.CrmStage
 import com.example.domain.rules.DominicanFormatter
 import com.example.domain.rules.HotelCrmCalculator
+import com.example.domain.rules.Recommendation
+import com.example.domain.rules.RecommendationType
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.UtilityIconTile
@@ -94,6 +96,7 @@ fun CrmScreen(
     accounts: List<CrmAccount>,
     today: LocalDate,
     issuerName: String,
+    recommendations: List<Recommendation> = emptyList(),
     onBack: () -> Unit,
     onSendWhatsApp: (CrmAccount, String) -> Unit,
     onLogContact: (CrmAccount, CrmContactChannel, String, LocalDate, LocalDate?) -> Unit,
@@ -111,6 +114,7 @@ fun CrmScreen(
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
     var logTarget by remember { mutableStateOf<CrmAccount?>(null) }
     var showAddProspect by remember { mutableStateOf(false) }
+    var showAllRecommendations by rememberSaveable { mutableStateOf(false) }
 
     val type = CrmAccountType.entries.first { it.name == typeName }
     val filter = CrmFilter.entries.first { it.name == filterName }
@@ -225,6 +229,21 @@ fun CrmScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (accounts.isNotEmpty()) {
+                item {
+                    RecommendationsSection(
+                        recommendations = recommendations,
+                        accounts = accounts,
+                        issuerName = issuerName,
+                        showAll = showAllRecommendations,
+                        onToggleShowAll = { showAllRecommendations = !showAllRecommendations },
+                        onWhatsApp = onSendWhatsApp,
+                        onLog = { logTarget = it },
+                        onDetails = { selectedKey = it.accountKey },
+                    )
                 }
             }
 
@@ -865,4 +884,176 @@ private fun AddProspectDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.form_cancel)) } },
     )
+}
+
+
+private const val COLLAPSED_RECOMMENDATIONS = 3
+
+@Composable
+private fun RecommendationsSection(
+    recommendations: List<Recommendation>,
+    accounts: List<CrmAccount>,
+    issuerName: String,
+    showAll: Boolean,
+    onToggleShowAll: () -> Unit,
+    onWhatsApp: (CrmAccount, String) -> Unit,
+    onLog: (CrmAccount) -> Unit,
+    onDetails: (CrmAccount) -> Unit,
+) {
+    val colors = ApptividadesThemeDefaults.colors
+    val accountByKey = remember(accounts) { accounts.associateBy { it.accountKey } }
+    val usable = remember(recommendations, accountByKey) { recommendations.filter { it.accountKey in accountByKey } }
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("crm_reco_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.crm_reco_title),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = colors.ink,
+        )
+        if (usable.isEmpty()) {
+            Text(
+                text = stringResource(R.string.crm_reco_up_to_date),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("crm_reco_empty"),
+            )
+            return@Column
+        }
+        Text(
+            text = stringResource(R.string.crm_reco_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.muted,
+        )
+        val shown = if (showAll) usable else usable.take(COLLAPSED_RECOMMENDATIONS)
+        shown.forEach { rec ->
+            val account = accountByKey.getValue(rec.accountKey)
+            RecommendationCard(
+                rec = rec,
+                onWhatsApp = { onWhatsApp(account, CrmMessageBuilder.buildForRecommendation(rec, account, issuerName)) },
+                onLog = { onLog(account) },
+                onDetails = { onDetails(account) },
+            )
+        }
+        if (usable.size > COLLAPSED_RECOMMENDATIONS) {
+            TextButton(onClick = onToggleShowAll, modifier = Modifier.testTag("crm_reco_toggle")) {
+                Text(
+                    text = if (showAll) {
+                        stringResource(R.string.crm_reco_less)
+                    } else {
+                        stringResource(R.string.crm_reco_more, usable.size - COLLAPSED_RECOMMENDATIONS)
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecommendationCard(
+    rec: Recommendation,
+    onWhatsApp: () -> Unit,
+    onLog: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    val colors = ApptividadesThemeDefaults.colors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth().testTag("crm_reco_${rec.id}"),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = rec.accountName,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusPill(
+                    label = recommendationTypeLabel(rec.type),
+                    backgroundColor = colors.accentSoft,
+                    textColor = colors.accentHover,
+                    modifier = Modifier.testTag("crm_reco_type_${rec.id}"),
+                )
+            }
+            Text(
+                text = recommendationReason(rec),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.ink2,
+                modifier = Modifier.testTag("crm_reco_reason_${rec.id}"),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Button(
+                    onClick = onWhatsApp,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.surface),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(38.dp).testTag("crm_reco_whatsapp_${rec.id}"),
+                ) { Text(stringResource(R.string.crm_action_whatsapp), fontWeight = FontWeight.SemiBold) }
+                OutlinedButton(
+                    onClick = onLog,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colors.line),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(38.dp).testTag("crm_reco_log_${rec.id}"),
+                ) { Text(stringResource(R.string.crm_action_log), color = colors.ink) }
+                TextButton(onClick = onDetails, modifier = Modifier.testTag("crm_reco_details_${rec.id}")) {
+                    Text(stringResource(R.string.crm_action_details), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun recommendationTypeLabel(type: RecommendationType): String = when (type) {
+    RecommendationType.OFFER_OPEN_DATE -> stringResource(R.string.crm_reco_type_offer)
+    RecommendationType.QUOTE_FOLLOW_UP -> stringResource(R.string.crm_reco_type_quote)
+    RecommendationType.SCHEDULED_CONTACT -> stringResource(R.string.crm_reco_type_scheduled)
+    RecommendationType.RECONNECT -> stringResource(R.string.crm_reco_type_reconnect)
+    RecommendationType.RECOVER_DROPPED -> stringResource(R.string.crm_reco_type_recover)
+    RecommendationType.OFFER_LOW_SEASON -> stringResource(R.string.crm_reco_type_low_season)
+    RecommendationType.NEW_PROSPECT -> stringResource(R.string.crm_reco_type_prospect)
+}
+
+@Composable
+private fun recommendationReason(rec: Recommendation): String {
+    fun money(amount: BigDecimal?): String = amount?.let { DominicanFormatter.formatMoney(it, rec.currency) }.orEmpty()
+    fun monthLabel(): String = rec.month?.let {
+        "${DominicanFormatter.formatMonthNameLower(it.month).replaceFirstChar { c -> c.uppercase() }} ${it.year}"
+    }.orEmpty()
+    return when (rec.type) {
+        RecommendationType.OFFER_OPEN_DATE ->
+            stringResource(R.string.crm_reco_reason_offer, monthLabel(), money(rec.gapAmount), money(rec.amount))
+        RecommendationType.QUOTE_FOLLOW_UP ->
+            stringResource(R.string.crm_reco_reason_quote, rec.reference.orEmpty(), money(rec.amount))
+        RecommendationType.SCHEDULED_CONTACT ->
+            if ((rec.daysSince ?: 0L) <= 0L) {
+                stringResource(R.string.crm_reco_reason_scheduled_today)
+            } else {
+                stringResource(R.string.crm_reco_reason_scheduled_overdue, rec.daysSince!!.toInt())
+            }
+        RecommendationType.RECONNECT ->
+            if (rec.amount != null) {
+                stringResource(R.string.crm_reco_reason_reconnect_value, (rec.daysSince ?: 0L).toInt(), money(rec.amount))
+            } else {
+                stringResource(R.string.crm_reco_reason_reconnect, (rec.daysSince ?: 0L).toInt())
+            }
+        RecommendationType.RECOVER_DROPPED ->
+            stringResource(R.string.crm_reco_reason_recover, -(rec.percent ?: 0), money(rec.amount))
+        RecommendationType.OFFER_LOW_SEASON ->
+            if (rec.month != null) {
+                stringResource(R.string.crm_reco_reason_low_month, rec.percent ?: 0, monthLabel())
+            } else {
+                stringResource(R.string.crm_reco_reason_low, rec.percent ?: 0)
+            }
+        RecommendationType.NEW_PROSPECT -> stringResource(R.string.crm_reco_reason_prospect)
+    }
 }

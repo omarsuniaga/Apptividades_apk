@@ -107,6 +107,16 @@ class CrmScreenTest {
         composeTestRule.onNodeWithTag("crm_list").performScrollToNode(hasTestTag("crm_account_$key"))
     }
 
+    private fun scrollToTag(tag: String) {
+        composeTestRule.onNodeWithTag("crm_list").performScrollToNode(hasTestTag(tag))
+    }
+
+    /** The recommendations section sits above the account cards, so scroll to the card before touching it. */
+    private fun accountNode(prefix: String, key: String): androidx.compose.ui.test.SemanticsNodeInteraction {
+        scrollToAccount(key)
+        return composeTestRule.onNodeWithTag("${prefix}_$key")
+    }
+
     @Test
     fun `empty crm invites to add a prospect`() {
         val calls = show(emptyList())
@@ -139,9 +149,10 @@ class CrmScreenTest {
                 account("FJ", type = CrmAccountType.CLIENTE, stage = CrmStage.ACTIVO, lastGig = today.minusDays(3)),
             ),
         )
-        composeTestRule.onNodeWithTag("crm_account_HOTEL:catalonia").assertIsDisplayed()
+        accountNode("crm_account", "HOTEL:catalonia").assertIsDisplayed()
+        scrollToTag("crm_type_cliente")
         composeTestRule.onNodeWithTag("crm_type_cliente").performClick()
-        composeTestRule.onNodeWithTag("crm_account_CLIENTE:fj").assertIsDisplayed()
+        accountNode("crm_account", "CLIENTE:fj").assertIsDisplayed()
         composeTestRule.onNodeWithTag("crm_account_HOTEL:catalonia").assertDoesNotExist()
     }
 
@@ -153,9 +164,9 @@ class CrmScreenTest {
                 account("Lopesan", stage = CrmStage.ACTIVO, lastGig = today.minusDays(3)),
             ),
         )
+        scrollToTag("crm_filter_to_contact")
         composeTestRule.onNodeWithTag("crm_filter_to_contact").performClick()
-        scrollToAccount("HOTEL:catalonia")
-        composeTestRule.onNodeWithTag("crm_account_HOTEL:catalonia").assertIsDisplayed()
+        accountNode("crm_account", "HOTEL:catalonia").assertIsDisplayed()
         composeTestRule.onNodeWithTag("crm_account_HOTEL:lopesan").assertDoesNotExist()
     }
 
@@ -163,15 +174,14 @@ class CrmScreenTest {
     fun `search filters by name`() {
         show(listOf(account("Catalonia"), account("Lopesan")))
         composeTestRule.onNodeWithTag("crm_search").performTextInput("lope")
-        composeTestRule.onNodeWithTag("crm_account_HOTEL:lopesan").assertIsDisplayed()
+        accountNode("crm_account", "HOTEL:lopesan").assertIsDisplayed()
         composeTestRule.onNodeWithTag("crm_account_HOTEL:catalonia").assertDoesNotExist()
     }
 
     @Test
     fun `whatsapp button sends a reconnection message for a dormant hotel`() {
         val calls = show(listOf(account("Catalonia", reason = CrmContactReason.DORMANT_NOT_CONTACTED)))
-        scrollToAccount("HOTEL:catalonia")
-        composeTestRule.onNodeWithTag("crm_whatsapp_HOTEL:catalonia").performScrollTo().performClick()
+        accountNode("crm_whatsapp", "HOTEL:catalonia").performScrollTo().performClick()
         val (key, message) = calls.whatsapp!!
         assertEquals("HOTEL:catalonia", key)
         assertTrue(message.startsWith("Hola Catalonia,"))
@@ -181,7 +191,7 @@ class CrmScreenTest {
     @Test
     fun `logging a contact sends channel note and a default follow up in 14 days`() {
         val calls = show(listOf(account("Catalonia")))
-        composeTestRule.onNodeWithTag("crm_log_HOTEL:catalonia").performScrollTo().performClick()
+        accountNode("crm_log", "HOTEL:catalonia").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("crm_log_channel_llamada").performClick()
         composeTestRule.onNodeWithTag("crm_log_note").performTextInput("Hablé con María")
         composeTestRule.onNodeWithTag("crm_log_confirm").performClick()
@@ -197,7 +207,7 @@ class CrmScreenTest {
     @Test
     fun `logging a contact without reminder passes a null next date`() {
         val calls = show(listOf(account("Catalonia")))
-        composeTestRule.onNodeWithTag("crm_log_HOTEL:catalonia").performScrollTo().performClick()
+        accountNode("crm_log", "HOTEL:catalonia").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("crm_log_next_none").performClick()
         composeTestRule.onNodeWithTag("crm_log_confirm").performClick()
         assertNull(calls.logged!![4])
@@ -206,7 +216,7 @@ class CrmScreenTest {
     @Test
     fun `detail dialog saves contact data and schedules the next contact`() {
         val calls = show(listOf(account("Catalonia")))
-        composeTestRule.onNodeWithTag("crm_details_HOTEL:catalonia").performScrollTo().performClick()
+        accountNode("crm_details", "HOTEL:catalonia").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("crm_detail_dialog").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("crm_detail_person").performTextInput("María")
@@ -225,7 +235,7 @@ class CrmScreenTest {
     fun `detail dialog lists contact history and can delete an entry`() {
         val contact = CrmContact("k1", "HOTEL:catalonia", today.minusDays(5), CrmContactChannel.VISITA, "Visité el lobby", 1)
         val calls = show(listOf(account("Catalonia", contacts = listOf(contact))))
-        composeTestRule.onNodeWithTag("crm_details_HOTEL:catalonia").performScrollTo().performClick()
+        accountNode("crm_details", "HOTEL:catalonia").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("crm_contact_k1").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("crm_contact_delete_k1").performScrollTo().performClick()
         assertEquals("k1", calls.deletedContact)
@@ -235,7 +245,7 @@ class CrmScreenTest {
     fun `deleting crm data asks for confirmation and only exists when there is a profile`() {
         val profile = CrmProfile("HOTEL:catalonia", CrmAccountType.HOTEL, "Catalonia", createdAtMillis = 1)
         val calls = show(listOf(account("Catalonia", profile = profile)))
-        composeTestRule.onNodeWithTag("crm_details_HOTEL:catalonia").performScrollTo().performClick()
+        accountNode("crm_details", "HOTEL:catalonia").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("crm_delete_account_data").performScrollTo().performClick()
         assertNull(calls.deletedAccount)
         composeTestRule.onNodeWithTag("crm_delete_account_confirm").performClick()
@@ -245,7 +255,7 @@ class CrmScreenTest {
     @Test
     fun `account without stored profile has nothing to delete`() {
         show(listOf(account("Catalonia", profile = null)))
-        composeTestRule.onNodeWithTag("crm_details_HOTEL:catalonia").performScrollTo().performClick()
+        accountNode("crm_details", "HOTEL:catalonia").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("crm_detail_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("crm_delete_account_data").assertDoesNotExist()
         assertNotNull(composeTestRule)

@@ -315,6 +315,38 @@ object CrmMessageBuilder {
         }
     }
 
+    /** Message tailored to why the account was recommended; falls back to the stage message. */
+    fun buildForRecommendation(rec: Recommendation, account: CrmAccount, issuerName: String): String {
+        val greetingName = account.contactPerson.trim().ifBlank { account.displayName.trim() }
+        val greeting = if (greetingName.isNotEmpty()) "Hola $greetingName," else "Hola,"
+        val monthName = rec.month?.let { DominicanFormatter.formatMonthNameLower(it.month) }
+        return when (rec.type) {
+            RecommendationType.OFFER_OPEN_DATE ->
+                "$greeting espero que estés muy bien. Estoy organizando mi agenda de ${monthName.orEmpty()} " +
+                    "y el año pasado tuve el gusto de tocar en ${account.displayName} por esas fechas. " +
+                    "¿Tienes algún evento o actividad en la que pueda apoyarte con música en vivo? " +
+                    "Todavía tengo disponibilidad. ¡Saludos!"
+
+            RecommendationType.QUOTE_FOLLOW_UP -> {
+                val ref = rec.reference?.let { " $it" }.orEmpty()
+                "$greeting te escribo para saber si pudiste revisar la cotización$ref que te envié. " +
+                    "Quedo atento por si tienes dudas o quieres ajustar algo. ¡Gracias!"
+            }
+
+            RecommendationType.OFFER_LOW_SEASON -> {
+                val when_ = monthName?.let { " en $it" }.orEmpty()
+                "$greeting quería recordarte que también estoy disponible fuera de la temporada alta$when_. " +
+                    "Si tienes eventos o actividades en esas fechas, con gusto te apoyo con música en vivo. ¡Saludos!"
+            }
+
+            RecommendationType.SCHEDULED_CONTACT,
+            RecommendationType.RECONNECT,
+            RecommendationType.RECOVER_DROPPED,
+            RecommendationType.NEW_PROSPECT,
+            -> build(account, issuerName)
+        }
+    }
+
     private fun formatDate(date: LocalDate): String =
         "${date.dayOfMonth} de ${DominicanFormatter.formatMonthNameLower(date.month)} de ${date.year}"
 }

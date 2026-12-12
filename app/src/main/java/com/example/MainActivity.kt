@@ -119,6 +119,7 @@ import com.example.ui.screens.CrmScreen
 import com.example.ui.screens.HotelSeasonScreen
 import com.example.domain.rules.HotelSeasonCalculator
 import com.example.domain.rules.HotelSeasonCsvExporter
+import com.example.domain.rules.CrmRecommendationEngine
 import com.example.domain.rules.HotelCrmCalculator
 import com.example.domain.rules.WhatsAppReminderBuilder
 import com.example.ui.screens.QuoteFunnelScreen
@@ -1113,9 +1114,36 @@ private fun ApptividadesSignedInShell(
                             today = dataState.today,
                         )
                     }
+                    val crmSeasonReport = remember(
+                        dataState.activities,
+                        dataState.today,
+                        dataState.settings.defaultCurrency,
+                        dataState.privacyPreferences.convertMixedCurrencies,
+                        dataState.privacyPreferences.defaultUsdToDopRate,
+                        dataState.activityFinancialRecords,
+                    ) {
+                        HotelSeasonCalculator.build(
+                            activities = dataState.activities,
+                            today = dataState.today,
+                            defaultCurrency = dataState.settings.defaultCurrency,
+                            convertMixedCurrencies = dataState.privacyPreferences.convertMixedCurrencies,
+                            defaultUsdToDopRate = dataState.privacyPreferences.defaultUsdToDopRate,
+                            financialRecords = dataState.activityFinancialRecords,
+                        )
+                    }
+                    val crmRecommendations = remember(crmAccounts, crmSeasonReport, dataState.activities, savedQuotes, dataState.today) {
+                        CrmRecommendationEngine.build(
+                            accounts = crmAccounts,
+                            seasonReport = crmSeasonReport,
+                            activities = dataState.activities,
+                            quotes = savedQuotes,
+                            today = dataState.today,
+                        )
+                    }
                     CrmScreen(
                         accounts = crmAccounts,
                         today = dataState.today,
+                        recommendations = crmRecommendations,
                         issuerName = dataState.brandProfile.artistName.trim().ifBlank { userDisplayName ?: "Omar" },
                         onBack = { navController.popBackStack() },
                         onSendWhatsApp = { account, message ->
