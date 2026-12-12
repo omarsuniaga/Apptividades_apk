@@ -52,6 +52,7 @@ import com.example.domain.model.Activity
 import com.example.domain.model.ActivityDraft
 import com.example.domain.model.ActivityFinancialRecord
 import com.example.domain.model.ActivityTimelineOverride
+import com.example.domain.model.ActivityType
 import com.example.domain.model.CachedActivityRoute
 import com.example.domain.model.Currency
 import com.example.domain.model.GigCategory
@@ -60,6 +61,7 @@ import com.example.domain.model.PaymentStatus
 import com.example.domain.model.Venue
 import com.example.domain.rules.CurrencyConverter
 import com.example.domain.rules.DominicanFormatter
+import com.example.domain.rules.FixedActivityPlanner
 import com.example.domain.rules.FrequentSupplier
 import com.example.domain.rules.NameNormalizer
 import com.example.domain.rules.SavedVenueSuggestion
@@ -114,6 +116,7 @@ fun ActivityFormScreen(
     ),
     knownActivities: List<Activity> = emptyList(),
     onShortcutAction: (ShortcutKind, String, ShortcutAction) -> Unit = { _, _, _ -> },
+    onConvertToFixedSeries: ((String, ActivityDraft, List<LocalDate>, CachedActivityRoute?, (Result<Unit>) -> Unit) -> Unit)? = null,
 ) {
     val colors = ApptividadesThemeDefaults.colors
     val isEditing = existingActivity != null
@@ -219,6 +222,11 @@ fun ActivityFormScreen(
     var repeatWeekly by remember(existingActivity?.id) { mutableStateOf(false) }
     var repeatWeeks by remember(existingActivity?.id) { mutableIntStateOf(4) }
     var updateWholeSeries by remember(existingActivity?.id) { mutableStateOf(false) }
+    // Fixed activities repeat on the same weekday until the end of the month.
+    // When editing, default ON only if the user is converting a non-fixed activity.
+    var fixedRepeatInMonth by remember(existingActivity?.id) {
+        mutableStateOf(existingActivity == null || existingActivity.activityType != ActivityType.FIJO)
+    }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -247,6 +255,12 @@ fun ActivityFormScreen(
 
     val validationVenueMsg = stringResource(R.string.form_validation_venue)
     val validationAmountMsg = stringResource(R.string.form_validation_amount)
+
+    val isFixedCategory = typeSelection.category == GigCategory.ACTIVIDAD_FIJA
+    val fixedMonthDates = remember(eventDate) { FixedActivityPlanner.remainingDatesInMonth(eventDate) }
+    val canConvertExistingToFixed = isEditing && existingActivity?.seriesId.isNullOrBlank() && onConvertToFixedSeries != null
+    val showFixedRepeatCard = isFixedCategory && (!isEditing || canConvertExistingToFixed)
+    val fixedExtraDates = fixedMonthDates.drop(1)
 
     fun submitForm() {
         val cleanVenue = venueName.trim()
@@ -306,7 +320,14 @@ fun ActivityFormScreen(
         }
 
         if (existingActivity == null) {
-            onSaveNew(draft, if (repeatWeekly) repeatWeeks else 1, routeToPersist, callback)
+            val weeks = when {
+                isFixedCategory -> if (fixedRepeatInMonth) fixedMonthDates.size else 1
+                repeatWeekly -> repeatWeeks
+                else -> 1
+            }
+            onSaveNew(draft, weeks, routeToPersist, callback)
+        } else if (canConvertExistingToFixed && isFixedCategory && fixedRepeatInMonth && fixedExtraDates.isNotEmpty()) {
+            onConvertToFixedSeries?.invoke(existingActivity.id, draft, fixedExtraDates, routeToPersist, callback)
         } else {
             onUpdateExisting(
                 existingActivity.id,
@@ -498,8 +519,19 @@ fun ActivityFormScreen(
 
                 ActivityFormPaidRow(isPaid, onToggle = { isPaid = !isPaid }, onPaidChange = { isPaid = it })
 
+                ActivityFormFixedRepeatSection(
+                    visible = showFixedRepeatCard,
+                    isEditing = isEditing,
+                    eventDate = eventDate,
+                    monthDates = fixedMonthDates,
+                    extraDates = fixedExtraDates,
+                    checked = fixedRepeatInMonth,
+                    onCheckedChange = { fixedRepeatInMonth = it },
+                )
+
                 ActivityFormRepeatSection(
                     isEditing = isEditing,
+                    isFixedCategory = isFixedCategory,
                     repeatWeekly = repeatWeekly,
                     repeatWeeks = repeatWeeks,
                     onRepeatWeeklyChange = { repeatWeekly = it },

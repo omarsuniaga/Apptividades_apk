@@ -16,6 +16,7 @@ import com.example.data.port.ActivityRepository
 import com.example.data.port.AuthRepository
 import com.example.data.port.BankAccountRepository
 import com.example.data.port.BrandProfilePort
+import com.example.data.port.FixedSeriesPromptPort
 import com.example.data.port.ConnectivityPort
 import com.example.data.port.DepartureAlarmPort
 import com.example.data.port.GroqAiPort
@@ -106,6 +107,8 @@ class AppContainer(context: Context) {
     val brandProfilePort: BrandProfilePort = sessionDataStore
     val gigRequestPort: GigRequestPort = sessionDataStore
     val shortcutPort: ShortcutPort = sessionDataStore
+
+    val fixedSeriesPromptPort: FixedSeriesPromptPort = sessionDataStore
 
     val accountDeletionPort: AccountDeletionPort = SupabaseAccountDeletionRepository(
         httpClient = supabaseHttpClient,

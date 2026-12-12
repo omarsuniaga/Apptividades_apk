@@ -23,6 +23,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.port.AppThemeMode
 import com.example.data.port.BrandProfilePort
+import com.example.data.port.FixedSeriesPromptPort
 import com.example.data.port.PrivacyPreferences
 import com.example.data.port.PrivacyPreferencesPort
 import com.example.domain.model.ActivityTimelineOverride
@@ -40,6 +41,7 @@ import org.json.JSONObject
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 
 private val Context.apptividadesDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "apptividades_prefs"
@@ -68,7 +70,7 @@ interface SessionStorage {
 class SessionDataStore(
     private val context: Context,
     private val tokenCipher: TokenCipher = AndroidKeystoreTokenCipher(),
-) : SessionStorage, PrivacyPreferencesPort, BrandProfilePort, GigRequestPort, ShortcutPort {
+) : SessionStorage, PrivacyPreferencesPort, BrandProfilePort, GigRequestPort, ShortcutPort, FixedSeriesPromptPort {
 
     private object Keys {
         val USER_ID = stringPreferencesKey("auth_user_id")
@@ -112,6 +114,17 @@ class SessionDataStore(
     }
 
     suspend fun currentUserId(): String? = context.apptividadesDataStore.data.first()[Keys.USER_ID]
+
+    private fun fixedPromptKey(ownerId: String) = stringPreferencesKey("fixed_series_prompted_month_$ownerId")
+
+    override suspend fun lastPromptedMonth(ownerId: String): YearMonth? {
+        val raw = context.apptividadesDataStore.data.first()[fixedPromptKey(ownerId)] ?: return null
+        return runCatching { YearMonth.parse(raw) }.getOrNull()
+    }
+
+    override suspend fun markPrompted(ownerId: String, month: YearMonth) {
+        context.apptividadesDataStore.edit { prefs -> prefs[fixedPromptKey(ownerId)] = month.toString() }
+    }
 
     override suspend fun loadSession(): AuthSession? {
         val prefs = context.apptividadesDataStore.data.first()

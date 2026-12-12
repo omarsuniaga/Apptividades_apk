@@ -29,6 +29,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.ApptividadesThemeDefaults
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
 
 @Composable
 internal fun ActivityFormPaidRow(
@@ -75,6 +78,7 @@ internal fun ActivityFormPaidRow(
 @Composable
 internal fun ActivityFormRepeatSection(
     isEditing: Boolean,
+    isFixedCategory: Boolean,
     repeatWeekly: Boolean,
     repeatWeeks: Int,
     onRepeatWeeklyChange: (Boolean) -> Unit,
@@ -82,8 +86,8 @@ internal fun ActivityFormRepeatSection(
     onMoreWeeks: () -> Unit,
 ) {
     val colors = ApptividadesThemeDefaults.colors
-    // Weekly series creation (only when creating new)
-    if (!isEditing) {
+    // Weekly series creation (only when creating new, non-fixed: fixed activities repeat within the month)
+    if (!isEditing && !isFixedCategory) {
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = colors.surface,
@@ -152,6 +156,74 @@ internal fun ActivityFormRepeatSection(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Fixed activity: repeat on the same weekday until the end of the month (new activity), or convert an
+ * existing non-fixed activity into a fixed series (editing).
+ */
+@Composable
+internal fun ActivityFormFixedRepeatSection(
+    visible: Boolean,
+    isEditing: Boolean,
+    eventDate: LocalDate,
+    monthDates: List<LocalDate>,
+    extraDates: List<LocalDate>,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    if (!visible) return
+    val colors = ApptividadesThemeDefaults.colors
+    val spanish = Locale("es", "DO")
+    val dayName = eventDate.dayOfWeek.getDisplayName(TextStyle.FULL, spanish)
+    val datesLabel = monthDates.joinToString(", ") { it.dayOfMonth.toString() } +
+        " de " + eventDate.month.getDisplayName(TextStyle.FULL, spanish)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.line),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (isEditing) R.string.form_fixed_convert_title else R.string.form_fixed_repeat_title,
+                        dayName,
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    enabled = extraDates.isNotEmpty(),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = colors.surface,
+                        checkedTrackColor = colors.accent,
+                    ),
+                    modifier = Modifier.testTag("form_fixed_repeat_switch"),
+                )
+            }
+            Text(
+                text = if (extraDates.isEmpty()) {
+                    stringResource(R.string.form_fixed_repeat_last_week, dayName)
+                } else {
+                    stringResource(R.string.form_fixed_repeat_dates, datesLabel)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.muted,
+            )
         }
     }
 }

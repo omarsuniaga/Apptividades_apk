@@ -122,6 +122,16 @@
     <string name="form_already_paid">Ya me pagaron</string>
     <string name="form_repeat_weekly">Repetir cada semana</string>
     <string name="form_repeat_weeks_label">Cantidad de semanas</string>
+    <string name="form_fixed_repeat_title">Repetir cada %1$s hasta fin de mes</string>
+    <string name="form_fixed_convert_title">Convertir en fija: repetir cada %1$s hasta fin de mes</string>
+    <string name="form_fixed_repeat_dates">Fechas: %1$s</string>
+    <string name="form_fixed_repeat_last_week">No quedan más %1$s este mes. Al iniciar el próximo mes te preguntaré si esta actividad fija continúa.</string>
+    <string name="fixed_renewal_title">¿Se mantienen tus actividades fijas en %1$s?</string>
+    <string name="fixed_renewal_body">Marca las que continúan. Se agregarán a la agenda en todas sus fechas del mes y se sumarán al monto del mes.</string>
+    <string name="fixed_renewal_dates">%1$s · %2$s · %3$d fechas</string>
+    <string name="fixed_renewal_confirm">Agregar a la agenda</string>
+    <string name="fixed_renewal_none">Ninguna continúa</string>
+    <string name="agenda_fixed_badge">Fija</string>
     <string name="form_series_scope_title">Esta actividad pertenece a una serie semanal</string>
     <string name="form_series_only_this">Solo esta fecha</string>
     <string name="form_series_all">Toda la serie</string>
