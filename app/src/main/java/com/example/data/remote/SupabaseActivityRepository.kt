@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.domain.rules.EventTypes
 import com.example.data.port.ActivityRepository
 import com.example.data.port.AuthRepository
 import com.example.data.remote.dto.ActivityDto
@@ -44,6 +45,12 @@ internal data class ActivitySeriesPatchDto(
     val longitude: Double?,
 )
 
+@JsonClass(generateAdapter = true)
+internal data class ActivitySeriesLinkPatchDto(
+    @Json(name = "series_id") val seriesId: String,
+    @Json(name = "activity_type") val activityType: String,
+)
+
 class SupabaseActivityRepository(
     private val httpClient: SupabaseHttpClient,
     private val authRepository: AuthRepository,
@@ -56,7 +63,8 @@ class SupabaseActivityRepository(
     private val insertListAdapter = httpClient.moshi.adapter<List<ActivityInsertDto>>(insertListType)
     private val patchAdapter = httpClient.moshi.adapter(ActivityPatchDto::class.java).serializeNulls()
     private val seriesPatchAdapter = httpClient.moshi.adapter(ActivitySeriesPatchDto::class.java).serializeNulls()
-    private val paymentPatchAdapter = httpClient.moshi.adapter(PaymentPatchDto::class.java).serializeNulls()
+    private val seriesLinkPatchAdapter = httpClient.moshi.adapter(ActivitySeriesLinkPatchDto::class.java)
+    private val paymentPatchAdapter =httpClient.moshi.adapter(PaymentPatchDto::class.java).serializeNulls()
 
     private val dbTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 
@@ -127,11 +135,21 @@ class SupabaseActivityRepository(
         repeatWeeks: Int,
     ): Result<List<Activity>> {
         val count = repeatWeeks.coerceIn(2, 52)
-        val seriesId = UUID.randomUUID().toString()
-        fun buildRows(includeVenueId: Boolean) = (0 until count).map { weekOffset ->
+        val dates = (0 until count).map { weekOffset -> draft.eventDate.plusWeeks(weekOffset.toLong()) }
+        return createActivitiesOnDates(ownerId, draft, dates, UUID.randomUUID().toString())
+    }
+
+    override suspend fun createActivitiesOnDates(
+        ownerId: String,
+        draft: ActivityDraft,
+        dates: List<LocalDate>,
+        seriesId: String,
+    ): Result<List<Activity>> {
+        if (dates.isEmpty()) return Result.success(emptyList())
+        fun buildRows(includeVenueId: Boolean) = dates.map { date ->
             draft.toInsertDto(
                 ownerId = ownerId,
-                date = draft.eventDate.plusWeeks(weekOffset.toLong()),
+                date = date,
                 seriesId = seriesId,
                 includeVenueId = includeVenueId,
             )
@@ -195,7 +213,7 @@ class SupabaseActivityRepository(
             currency = draft.currency.code,
             paymentStatus = if (draft.isPaid) PaymentStatus.PAGADO.dbValue else PaymentStatus.PENDIENTE.dbValue,
             paidAt = paidAt,
-            tags = draft.tags,
+            tags = EventTypes.withTag(draft.tags, draft.typeLabel),
             latitude = bothCoords?.first,
             longitude = bothCoords?.second,
         )
@@ -244,7 +262,7 @@ class SupabaseActivityRepository(
             currency = draft.currency.code,
             paymentStatus = if (draft.isPaid) PaymentStatus.PAGADO.dbValue else PaymentStatus.PENDIENTE.dbValue,
             paidAt = paidAt,
-            tags = draft.tags,
+            tags = EventTypes.withTag(draft.tags, draft.typeLabel),
             latitude = bothCoords?.first,
             longitude = bothCoords?.second,
         )
@@ -335,6 +353,28 @@ class SupabaseActivityRepository(
         ).map { Unit }
     }
 
+    override suspend fun linkActivityToSeries(
+        ownerId: String,
+        activityId: String,
+        seriesId: String,
+    ): Result<Unit> {
+        val url = httpClient.baseUrl.newBuilder()
+            .addPathSegments("rest/v1/lab_activities")
+            .addQueryParameter("id", "eq.$activityId")
+            .addQueryParameter("owner_id", "eq.$ownerId")
+            .build()
+
+        return httpClient.executeAuthenticated(
+            authRepository = authRepository,
+            method = "PATCH",
+            url = url,
+            jsonBody = seriesLinkPatchAdapter.toJson(
+                ActivitySeriesLinkPatchDto(seriesId = seriesId, activityType = ActivityType.FIJO.dbValue)
+            ),
+            extraHeaders = mapOf("Prefer" to "return=minimal"),
+        ).map { Unit }
+    }
+
     override suspend fun deleteSeries(ownerId: String, seriesId: String): Result<Unit> {
         val url = httpClient.baseUrl.newBuilder()
             .addPathSegments("rest/v1/lab_activities")
@@ -386,7 +426,7 @@ class SupabaseActivityRepository(
 
     private fun buildEffectiveDescription(draft: ActivityDraft): String? {
         val clean = draft.description?.trim().orEmpty()
-        return clean.ifEmpty { draft.category.label }
+        return clean.ifEmpty { draft.typeLabel }
     }
 
     private fun ActivityDto.toDomainOrNull(): Activity? {

@@ -1,11 +1,23 @@
 package com.example.ui.viewmodel
 
+import com.example.domain.model.performanceMinutes
+import com.example.domain.rules.ShortcutAction
+import com.example.domain.rules.ShortcutRanker
+import com.example.domain.rules.ShortcutPrefs
+import com.example.domain.rules.ShortcutKind
+import com.example.domain.rules.ShortcutChoices
+import com.example.data.port.ShortcutPort
+import com.example.data.port.GigRequestPort
+import com.example.domain.rules.TrackedRoute
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.EventRouteResolver
+import com.example.domain.rules.EventChainPlanner
 import com.example.data.local.LoginHistoryStore
 import com.example.data.port.AccountDeletionPort
 import com.example.data.port.ActivityFinancePort
+import com.example.data.port.FixedSeriesPromptPort
 import com.example.data.port.ActivityRepository
 import com.example.data.port.AppThemeMode
 import com.example.data.port.AuthRepository
@@ -39,6 +51,7 @@ import com.example.domain.model.AuthSession
 import com.example.domain.model.BankAccount
 import com.example.domain.model.BankAccountDraft
 import com.example.domain.model.CachedActivityRoute
+import com.example.domain.model.GigCategory
 import com.example.domain.model.Currency
 import com.example.domain.model.GroqAiSettings
 import com.example.domain.model.GroqModelOption
@@ -49,6 +62,8 @@ import com.example.domain.model.ScheduledDeparture
 import com.example.domain.model.SignUpOutcome
 import com.example.domain.model.Supplier
 import com.example.domain.model.Venue
+import com.example.domain.rules.FixedActivityPlanner
+import com.example.domain.rules.FixedRenewalPrompt
 import com.example.domain.rules.AccountStatement
 import com.example.domain.rules.AccountStatementBuilder
 import com.example.domain.rules.ActivityFinanceCalculator
@@ -81,6 +96,7 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.util.UUID
 
 sealed interface AuthUiState {
     data object Checking : AuthUiState
@@ -116,6 +132,8 @@ data class AppDataState(
     val scheduledDepartures: Map<String, ScheduledDeparture> = emptyMap(),
     val activityRoutes: Map<String, CachedActivityRoute> = emptyMap(),
     val activityTimings: Map<String, ActivityTimelineOverride> = emptyMap(),
+    val trackedRoutes: Map<String, TrackedRoute> = emptyMap(),
+    val shortcutPrefs: Map<ShortcutKind, ShortcutPrefs> = emptyMap(),
     val activityFinancialRecords: Map<String, ActivityFinancialRecord> = emptyMap(),
     val contingencyUnderControlIds: Set<String> = emptySet(),
     val privacyPreferences: PrivacyPreferences = PrivacyPreferences(),
@@ -136,6 +154,7 @@ data class AppDataState(
     val aiMessages: List<AiChatMessage> = emptyList(),
     val isAiAnalyzing: Boolean = false,
     val aiErrorMessage: String? = null,
+    val fixedRenewalPrompt: FixedRenewalPrompt? = null,
 ) {
     val monthOverview: MonthOverview by lazy(LazyThreadSafetyMode.PUBLICATION) {
         BalanceAndOverviewCalculator.monthOverview(
@@ -178,6 +197,20 @@ data class AppDataState(
             defaultCurrency = settings.defaultCurrency,
             convertMixedCurrencies = privacyPreferences.convertMixedCurrencies,
             defaultUsdToDopRate = privacyPreferences.defaultUsdToDopRate,
+        )
+    }
+
+    val supplierChoices: ShortcutChoices by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ShortcutRanker.choose(
+            ShortcutRanker.supplierUsage(activities, today),
+            shortcutPrefs[ShortcutKind.SUPPLIER] ?: ShortcutPrefs(),
+        )
+    }
+
+    val typeChoices: ShortcutChoices by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ShortcutRanker.choose(
+            ShortcutRanker.typeUsage(activities, today),
+            shortcutPrefs[ShortcutKind.EVENT_TYPE] ?: ShortcutPrefs(),
         )
     }
 
@@ -269,6 +302,9 @@ class MainViewModel(
     private val accountDeletionPort: AccountDeletionPort? = null,
     private val widgetSyncPort: WidgetSyncPort? = null,
     private val groqAiPort: GroqAiPort? = null,
+    private val gigRequestPort: GigRequestPort? = null,
+    private val shortcutPort: ShortcutPort? = null,
+    private val fixedSeriesPromptPort: FixedSeriesPromptPort? = null,
     private val todayProvider: () -> LocalDate = { DominicanFormatter.todaySantoDomingo() },
 ) : ViewModel() {
 
@@ -294,6 +330,14 @@ class MainViewModel(
 
     init {
         viewModelScope.launch {
+            com.example.journey.JourneyStore.completed.collect { completion ->
+                if (completion != null && completion.first == currentOwnerId()) {
+                    val state = _dataState.value
+                    if (state.activities.isNotEmpty()) syncDeparturesInternal(state.activities, state.settings, false)
+                }
+            }
+        }
+        viewModelScope.launch {
             authRepository.restoreSession()
         }
         viewModelScope.launch {
@@ -307,11 +351,23 @@ class MainViewModel(
         viewModelScope.launch {
             departureAlarmPort.observeActivityRoutes().collect { routes ->
                 _dataState.update { it.copy(activityRoutes = routes) }
+                if (currentOwnerId() != null) pushWidgetUpdate()
             }
         }
         viewModelScope.launch {
             departureAlarmPort.observeActivityTimings().collect { timings ->
                 _dataState.update { it.copy(activityTimings = timings) }
+                if (currentOwnerId() != null) pushWidgetUpdate()
+            }
+        }
+        viewModelScope.launch {
+            shortcutPort?.observeShortcuts()?.collect { shortcuts ->
+                _dataState.update { it.copy(shortcutPrefs = shortcuts) }
+            }
+        }
+        viewModelScope.launch {
+            departureAlarmPort.observeTrackedRoutes().collect { routes ->
+                _dataState.update { it.copy(trackedRoutes = routes) }
             }
         }
         viewModelScope.launch {
@@ -692,9 +748,13 @@ class MainViewModel(
             }
             runCatching { departureAlarmPort.cancelAllScheduledAlarms() }
             runCatching { offlineCachePort?.clearForOwner(ownerId) }
+            runCatching { widgetSyncPort?.clearJourneyHistory(ownerId) }
             runCatching { activityFinancePort?.clearAll() }
             runCatching { brandProfilePort?.clearBrandProfile() }
             runCatching { groqAiPort?.clearApiKey() }
+            runCatching { departureAlarmPort.clearTrackedRoutes() }
+            runCatching { gigRequestPort?.clearGigRequests() }
+            runCatching { shortcutPort?.clearShortcuts() }
             runCatching { loginHistoryRepository?.clearHistory() }
             runCatching { widgetSyncPort?.clearNextGigWidget() }
             authRepository.signOut()
@@ -707,6 +767,7 @@ class MainViewModel(
         val state = _dataState.value
         runCatching {
             widgetSyncPort?.updateNextGigWidget(
+                settings = state.settings, routes = state.activityRoutes, timings = state.activityTimings,
                 activities = state.activities,
                 departures = state.scheduledDepartures,
                 today = state.today,
@@ -873,8 +934,132 @@ class MainViewModel(
                 settings = mergedSettings,
                 forceRecalculateRoutes = false,
             )
+            if (activitiesResult.isSuccess) {
+                evaluateFixedRenewalPrompt(ownerId, mergedActivities, today)
+            }
         }
     }
+
+    // Fixed ("fija") activities: monthly renewal
+    private suspend fun evaluateFixedRenewalPrompt(ownerId: String, activities: List<Activity>, today: LocalDate) {
+        val port = fixedSeriesPromptPort ?: return
+        if (_dataState.value.fixedRenewalPrompt != null) return
+        val lastPrompted = runCatching { port.lastPromptedMonth(ownerId) }.getOrNull()
+        if (!FixedActivityPlanner.shouldPrompt(today, lastPrompted)) return
+        val targetMonth = YearMonth.from(today)
+        val templates = FixedActivityPlanner.templatesToRenew(activities, targetMonth)
+        if (templates.isEmpty()) {
+            // Nothing to ask this month; remember it so the check stays silent until next month.
+            runCatching { port.markPrompted(ownerId, targetMonth) }
+            return
+        }
+        _dataState.update { it.copy(fixedRenewalPrompt = FixedRenewalPrompt(targetMonth, templates)) }
+    }
+
+    /** Renews the selected fixed series into the prompt's month; the rest are dropped for this month. */
+    fun resolveFixedRenewal(keepKeys: Set<String>) {
+        val ownerId = currentOwnerId() ?: return
+        val prompt = _dataState.value.fixedRenewalPrompt ?: return
+        _dataState.update { it.copy(fixedRenewalPrompt = null) }
+        viewModelScope.launch {
+            val selected = prompt.templates.filter { it.key in keepKeys && it.targetDates.isNotEmpty() }
+            if (selected.isEmpty()) {
+                runCatching { fixedSeriesPromptPort?.markPrompted(ownerId, prompt.targetMonth) }
+                return@launch
+            }
+            _dataState.update { it.copy(isMutating = true) }
+            var created = 0
+            var failure: Throwable? = null
+            selected.forEach { template ->
+                activityRepository.createActivitiesOnDates(
+                    ownerId = ownerId,
+                    draft = template.blueprint.toFixedDraft(),
+                    dates = template.targetDates,
+                    seriesId = UUID.randomUUID().toString(),
+                ).onSuccess { created += it.size }
+                    .onFailure { failure = failure ?: it }
+            }
+            // On failure (e.g. offline) the month stays unmarked so the question is asked again;
+            // series already created are skipped next time by FixedActivityPlanner.
+            if (failure == null) {
+                runCatching { fixedSeriesPromptPort?.markPrompted(ownerId, prompt.targetMonth) }
+            }
+            _dataState.update {
+                it.copy(
+                    isMutating = false,
+                    snackbarMessage = failure?.let { err -> "No se pudieron renovar todas las fijas: ${err.message}" }
+                        ?: "$created actividades fijas agregadas a la agenda.",
+                )
+            }
+            refreshAll(ownerId)
+        }
+    }
+
+    /**
+     * Saves the edited activity, marks it as fixed and copies it to every remaining
+     * same-weekday date of its month (same time, venue and amount).
+     */
+    fun convertToFixedSeries(
+        activityId: String,
+        draft: ActivityDraft,
+        extraDates: List<LocalDate>,
+        cachedRoute: CachedActivityRoute? = null,
+        timingOverride: ActivityTimelineOverride? = null,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val ownerId = currentOwnerId() ?: return
+        viewModelScope.launch {
+            _dataState.update { it.copy(isMutating = true) }
+            val seriesId = UUID.randomUUID().toString()
+            val result: Result<List<String>> = activityRepository.updateActivity(ownerId, activityId, draft)
+                .mapCatching {
+                    activityRepository.linkActivityToSeries(ownerId, activityId, seriesId).getOrThrow()
+                    val copies = activityRepository.createActivitiesOnDates(
+                        ownerId = ownerId,
+                        draft = draft.copy(isPaid = false),
+                        dates = extraDates,
+                        seriesId = seriesId,
+                    ).getOrThrow()
+                    listOf(activityId) + copies.map { it.id }
+                }
+            _dataState.update { it.copy(isMutating = false) }
+            result.onSuccess { ids ->
+                ids.forEach { id ->
+                    if (cachedRoute != null && draft.latitude != null && draft.longitude != null) {
+                        departureAlarmPort.saveCachedRouteForActivity(id, cachedRoute.copy(activityId = id))
+                    }
+                    if (timingOverride != null && timingOverride.hasAnyOverride) {
+                        departureAlarmPort.saveActivityTimingOverride(id, timingOverride.copy(activityId = id))
+                    }
+                }
+                _dataState.update {
+                    it.copy(snackbarMessage = "Actividad fija: ${ids.size} fechas en la agenda este mes.")
+                }
+                refreshAll(ownerId)
+            }
+            onResult(result.map { Unit })
+        }
+    }
+
+    private fun Activity.toFixedDraft(): ActivityDraft = ActivityDraft(
+        supplierName = supplierName,
+        category = GigCategory.ACTIVIDAD_FIJA,
+        eventDate = eventDate,
+        eventTime = eventTime,
+        venueId = venueId,
+        venueName = venueName,
+        description = description,
+        amount = amount,
+        currency = currency,
+        isPaid = false,
+        venueSubLocation = venueSubLocation,
+        venueAddress = venueAddress,
+        city = city,
+        notes = notes,
+        tags = tags,
+        latitude = latitude,
+        longitude = longitude,
+    )
 
     fun clearSnackbar() {
         _dataState.update { it.copy(snackbarMessage = null) }
@@ -935,7 +1120,9 @@ class MainViewModel(
         excludeActivityId = excludeActivityId,
         excludeSeriesId = excludeSeriesId,
         candidateEventMinutes = candidateEventMinutes,
-        activityEventMinutesProvider = { _dataState.value.activityTimings[it.id]?.eventMinutes },
+        activityEventMinutesProvider = {
+            _dataState.value.activityTimings[it.id].performanceMinutes(_dataState.value.settings)
+        },
     )
 
     fun setContingencyUnderControl(activityId: String, underControl: Boolean) {
@@ -961,6 +1148,30 @@ class MainViewModel(
         }?.phone
     }
 
+    fun changeShortcut(kind: ShortcutKind, key: String, action: ShortcutAction) {
+        viewModelScope.launch {
+            shortcutPort?.updateShortcuts(kind) { prefs ->
+                when (action) {
+                    ShortcutAction.PIN -> prefs.pin(key)
+                    ShortcutAction.UNPIN -> prefs.unpin(key)
+                    ShortcutAction.REMOVE -> prefs.hide(key)
+                }
+            }
+        }
+    }
+
+    /** What was just saved stays at hand, even with a single gig in the future. */
+    private suspend fun rememberUsedShortcuts(draft: ActivityDraft) {
+        val now = System.currentTimeMillis()
+        shortcutPort?.updateShortcuts(ShortcutKind.SUPPLIER) { prefs ->
+            val names = _dataState.value.activities.map { it.supplierName } + draft.supplierName
+            prefs.used(NameNormalizer.buildSupplierResolution(names).canonicalKey(draft.supplierName), now)
+        }
+        shortcutPort?.updateShortcuts(ShortcutKind.EVENT_TYPE) {
+            it.used(NameNormalizer.normalizeKey(draft.typeLabel), now)
+        }
+    }
+
     // Activity CRUD
     fun saveNewActivity(
         draft: ActivityDraft,
@@ -980,6 +1191,7 @@ class MainViewModel(
             }
             _dataState.update { it.copy(isMutating = false) }
             createdIdsResult.onSuccess { createdIds ->
+                runCatching { rememberUsedShortcuts(draft) }
                 if (cachedRoute != null && draft.latitude != null && draft.longitude != null) {
                     createdIds.forEach { newId ->
                         departureAlarmPort.saveCachedRouteForActivity(
@@ -1037,6 +1249,7 @@ class MainViewModel(
             }
             _dataState.update { it.copy(isMutating = false) }
             updatedIdsResult.onSuccess { updatedIds ->
+                runCatching { rememberUsedShortcuts(draft) }
                 if (cachedRoute != null && draft.latitude != null && draft.longitude != null) {
                     updatedIds.forEach { id ->
                         departureAlarmPort.saveCachedRouteForActivity(
@@ -1055,6 +1268,27 @@ class MainViewModel(
                 refreshAll(ownerId)
             }
             onResult(updatedIdsResult.map { Unit })
+        }
+    }
+
+    fun saveTrackedRoute(venueKey: String, route: TrackedRoute?) {
+        viewModelScope.launch {
+            departureAlarmPort.saveTrackedRoute(venueKey, route)
+            val state = _dataState.value
+            syncDeparturesInternal(
+                activities = state.activities,
+                settings = state.settings,
+                forceRecalculateRoutes = false,
+            )
+            _dataState.update {
+                it.copy(
+                    snackbarMessage = if (route == null) {
+                        "Se quitó tu ruta. Se usa de nuevo el cálculo del mapa."
+                    } else {
+                        "Tu ruta quedó guardada y las alarmas se actualizaron."
+                    }
+                )
+            }
         }
     }
 
@@ -1468,58 +1702,36 @@ class MainViewModel(
         destLng: Double,
         existingActivityId: String? = null,
     ): CachedActivityRoute {
-        val settings = _dataState.value.settings
-        val origin = runCatching { mapsAndLocationPort.getLastKnownOrCurrentLocation() }.getOrNull()
-            ?: if (settings.homeLatitude != null && settings.homeLongitude != null) {
-                GeoPoint(settings.homeLatitude, settings.homeLongitude)
-            } else {
-                GeoPoint(
-                    DepartureTimeCalculator.DEFAULT_BAVARO_LAT,
-                    DepartureTimeCalculator.DEFAULT_BAVARO_LNG,
-                )
-            }
-
-        if (!existingActivityId.isNullOrBlank()) {
-            val cached = _dataState.value.activityRoutes[existingActivityId]
-            if (cached != null && cached.fromOsrm && cached.matchesCoordinates(origin.latitude, origin.longitude, destLat, destLng)) {
-                return cached
-            }
+        val state = _dataState.value
+        val resolver = EventRouteResolver(mapsAndLocationPort)
+        val existing = state.activities.firstOrNull { it.id == existingActivityId }
+        if (existing != null) {
+            // The pin being edited may differ from the saved one.
+            resolver.resolve(
+                target = existing.copy(latitude = destLat, longitude = destLng),
+                activities = state.activities,
+                settings = state.settings,
+                overrides = state.activityTimings,
+                cached = state.activityRoutes[existing.id],
+                forceRefresh = false,
+                trackedRoutes = state.trackedRoutes,
+            )?.let { return it }
         }
 
-        val osrm = mapsAndLocationPort.computeRouteEstimate(
-            origin = origin,
+        // A new activity has no saved date or time yet, so it starts from home.
+        val current = runCatching { mapsAndLocationPort.getLastKnownOrCurrentLocation() }.getOrNull()
+        val origin = EventChainPlanner.fallbackOrigin(
+            homeLatitude = state.settings.homeLatitude,
+            homeLongitude = state.settings.homeLongitude,
+            currentLatitude = current?.latitude,
+            currentLongitude = current?.longitude,
+        )
+        return resolver.measure(
+            activityId = existingActivityId.orEmpty(),
+            origin = GeoPoint(origin.latitude, origin.longitude),
             destination = GeoPoint(destLat, destLng),
-        ).getOrNull()
-
-        return if (osrm != null) {
-            CachedActivityRoute(
-                activityId = existingActivityId.orEmpty(),
-                originLat = origin.latitude,
-                originLng = origin.longitude,
-                destLat = destLat,
-                destLng = destLng,
-                travelMinutes = osrm.travelMinutes,
-                distanceKm = osrm.distanceKm,
-                fromOsrm = true,
-            )
-        } else {
-            val offlineMin = DepartureTimeCalculator.estimateOfflineTravelMinutes(
-                originLat = origin.latitude,
-                originLng = origin.longitude,
-                destLat = destLat,
-                destLng = destLng,
-            )
-            CachedActivityRoute(
-                activityId = existingActivityId.orEmpty(),
-                originLat = origin.latitude,
-                originLng = origin.longitude,
-                destLat = destLat,
-                destLng = destLng,
-                travelMinutes = offlineMin,
-                distanceKm = null,
-                fromOsrm = false,
-            )
-        }
+            cached = null,
+        ).copy(originKind = origin.kind)
     }
 
     fun upsertVenue(venue: Venue, onResult: (Venue) -> Unit) {
@@ -1834,6 +2046,9 @@ class MainViewModel(
         private val accountDeletionPort: AccountDeletionPort? = null,
         private val widgetSyncPort: WidgetSyncPort? = null,
         private val groqAiPort: GroqAiPort? = null,
+        private val gigRequestPort: GigRequestPort? = null,
+        private val shortcutPort: ShortcutPort? = null,
+        private val fixedSeriesPromptPort: FixedSeriesPromptPort? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1855,6 +2070,9 @@ class MainViewModel(
                 accountDeletionPort = accountDeletionPort,
                 widgetSyncPort = widgetSyncPort,
                 groqAiPort = groqAiPort,
+                gigRequestPort = gigRequestPort,
+                shortcutPort = shortcutPort,
+                fixedSeriesPromptPort = fixedSeriesPromptPort,
             ) as T
         }
     }

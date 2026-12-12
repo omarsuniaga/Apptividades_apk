@@ -15,10 +15,34 @@ data class VenueDto(
     val name: String,
     @Json(name = "place_id") val placeId: String? = null,
     val address: String? = null,
-    val latitude: Double,
-    val longitude: Double,
+    // Nullable: la base puede tener lugares sin ubicación (p. ej. creados por
+    // MUSA u otra integración). Un null no debe romper la carga de la lista.
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val notes: String? = null,
 )
+
+/**
+ * Convierte la respuesta de lab_venues al dominio. El dominio exige coordenadas
+ * (rutas, alarmas de salida), así que los lugares sin latitud/longitud se omiten
+ * en vez de hacer fallar toda la carga.
+ */
+internal fun List<VenueDto>.toDomainVenues(): List<Venue> = mapNotNull { it.toDomainOrNull() }
+
+internal fun VenueDto.toDomainOrNull(): Venue? {
+    val lat = latitude ?: return null
+    val lng = longitude ?: return null
+    return Venue(
+        id = id,
+        ownerId = ownerId,
+        name = name,
+        placeId = placeId,
+        address = address,
+        latitude = lat,
+        longitude = lng,
+        notes = notes,
+    )
+}
 
 @JsonClass(generateAdapter = true)
 data class VenueUpsertDto(
@@ -55,7 +79,7 @@ class SupabaseVenueRepository(
         ).getOrElse { return Result.failure(it) }
 
         val dtos = listAdapter.fromJson(response.body).orEmpty()
-        return Result.success(dtos.map { it.toDomain() })
+        return Result.success(dtos.toDomainVenues())
     }
 
     override suspend fun upsertVenue(ownerId: String, venue: Venue): Result<Venue> {
@@ -85,19 +109,8 @@ class SupabaseVenueRepository(
             extraHeaders = headers,
         ).getOrElse { return Result.failure(it) }
 
-        val saved = listAdapter.fromJson(response.body)?.firstOrNull()?.toDomain()
+        val saved = listAdapter.fromJson(response.body)?.firstOrNull()?.toDomainOrNull()
             ?: return Result.failure(AppError.Network("No se pudo guardar el lugar."))
         return Result.success(saved)
     }
-
-    private fun VenueDto.toDomain() = Venue(
-        id = id,
-        ownerId = ownerId,
-        name = name,
-        placeId = placeId,
-        address = address,
-        latitude = latitude,
-        longitude = longitude,
-        notes = notes,
-    )
 }

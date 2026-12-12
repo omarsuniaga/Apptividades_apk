@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import com.example.domain.rules.effectiveDriveMinutes
+import com.example.ui.components.withLatestLeave
+import com.example.ui.components.routeSummaryText
+import com.example.ui.components.RouteWarnings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -58,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.Activity
+import com.example.domain.model.ActivityType
 import com.example.domain.model.ActivityFinancialRecord
 import com.example.domain.model.CachedActivityRoute
 import com.example.domain.model.PaymentStatus
@@ -71,7 +76,6 @@ import com.example.domain.rules.NameResolution
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LoadingStateBlock
-import com.example.ui.components.NavigationActionButtons
 import com.example.ui.components.OfflineSyncBanner
 import com.example.ui.components.StatusPill
 import com.example.ui.components.UtilityIconTile
@@ -418,6 +422,11 @@ private fun MonthCalendarCard(
                     color = colors.success,
                     label = stringResource(R.string.agenda_legend_paid),
                 )
+                LegendDotItem(
+                    color = colors.muted,
+                    label = stringResource(R.string.agenda_fixed_badge),
+                    square = true,
+                )
             }
         }
     }
@@ -497,10 +506,12 @@ private fun CalendarDayCell(
                                 else -> colors.accent
                             }
                         }
+                        // Fixed ("fija") activities use a square marker so recurring gigs stand out.
+                        val isFixed = gig.activityType == ActivityType.FIJO
                         Box(
                             modifier = Modifier
-                                .size(4.5.dp)
-                                .clip(CircleShape)
+                                .size(if (isFixed) 5.dp else 4.5.dp)
+                                .clip(if (isFixed) RoundedCornerShape(1.dp) else CircleShape)
                                 .background(dotColor),
                         )
                     }
@@ -536,7 +547,7 @@ private fun CalendarDayCell(
 }
 
 @Composable
-private fun LegendDotItem(color: Color, label: String) {
+private fun LegendDotItem(color: Color, label: String, square: Boolean = false) {
     val colors = ApptividadesThemeDefaults.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -545,7 +556,7 @@ private fun LegendDotItem(color: Color, label: String) {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .clip(CircleShape)
+                .clip(if (square) RoundedCornerShape(2.dp) else CircleShape)
                 .background(color),
         )
         Text(
@@ -590,7 +601,9 @@ private fun AgendaDayActivityCard(
         else -> Triple(stringResource(R.string.status_por_cobrar), colors.accentSoft, colors.accentHover)
     }
 
+    val fixedLabel = stringResource(R.string.agenda_fixed_badge)
     val subline = buildList {
+        if (activity.activityType == ActivityType.FIJO) add(fixedLabel)
         if (supplierDisplay.isNotBlank()) add(supplierDisplay)
         add(DominicanFormatter.formatMoney(activity.amount, activity.currency))
     }.joinToString(" · ")
@@ -681,69 +694,69 @@ private fun AgendaDayActivityCard(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                text = stringResource(
-                                    R.string.departure_leave_and_prepare,
-                                    DominicanFormatter.formatTime12h(prepareTime),
-                                    DominicanFormatter.formatTime12h(leaveTime),
+                                text = withLatestLeave(
+                                    if (scheduledDeparture.isChained) {
+                                        stringResource(
+                                            R.string.route_leave_from_venue,
+                                            scheduledDeparture.originVenueName.orEmpty(),
+                                            DominicanFormatter.formatTime12h(leaveTime),
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string.departure_leave_and_prepare,
+                                            DominicanFormatter.formatTime12h(prepareTime),
+                                            DominicanFormatter.formatTime12h(leaveTime),
+                                        )
+                                    },
+                                    scheduledDeparture.latestLeaveAtEpochMillis,
                                 ),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.accentHover,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        val routeEstLabel = when {
-                            scheduledDeparture.distanceKm != null -> stringResource(
-                                R.string.departure_osrm_distance_time,
-                                DominicanFormatter.formatOneDecimal(scheduledDeparture.distanceKm),
-                                scheduledDeparture.travelMinutes,
+                        val routeEstLabel = if (
+                            scheduledDeparture.distanceKm != null || scheduledDeparture.travelMinutes > 0
+                        ) {
+                            routeSummaryText(
+                                distanceKm = scheduledDeparture.distanceKm,
+                                travelMinutes = scheduledDeparture.travelMinutes,
+                                originKind = scheduledDeparture.originKind,
+                                originVenueName = scheduledDeparture.originVenueName,
+                                isTrackedDrive = scheduledDeparture.isTrackedDrive,
                             )
-                            scheduledDeparture.travelMinutes > 0 -> stringResource(
-                                R.string.departure_osrm_time_only,
-                                scheduledDeparture.travelMinutes,
-                            )
-                            else -> stringResource(R.string.departure_no_coords_note)
+                        } else {
+                            stringResource(R.string.departure_no_coords_note)
                         }
                         Text(
                             text = routeEstLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.muted,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        RouteWarnings(
+                            shortfallMinutes = scheduledDeparture.shortfallMinutes,
+                            unpinnedPreviousVenueName = scheduledDeparture.unpinnedPreviousVenueName,
                         )
                     }
                 }
             } else if (cachedRoute != null) {
-                val routeEstLabel = if (cachedRoute.distanceKm != null) {
-                    stringResource(
-                        R.string.departure_osrm_distance_time,
-                        DominicanFormatter.formatOneDecimal(cachedRoute.distanceKm),
-                        cachedRoute.travelMinutes,
-                    )
-                } else {
-                    stringResource(
-                        R.string.departure_osrm_time_only,
-                        cachedRoute.travelMinutes,
-                    )
-                }
                 Text(
-                    text = routeEstLabel,
+                    text = routeSummaryText(
+                        distanceKm = cachedRoute.distanceKm,
+                        travelMinutes = cachedRoute.effectiveDriveMinutes,
+                        originKind = cachedRoute.originKind,
+                        originVenueName = cachedRoute.originVenueName,
+                        isTrackedDrive = cachedRoute.trackedDriveMinutes != null,
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.muted,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            NavigationActionButtons(
-                venueName = listOfNotNull(
-                    venueDisplay.ifBlank { activity.venueName }.takeIf { it.isNotBlank() },
-                    activity.venueAddress?.takeIf { it.isNotBlank() },
-                ).joinToString(", ").ifBlank { null },
-                latitude = activity.latitude,
-                longitude = activity.longitude,
-                idTag = "agenda_${activity.id}",
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

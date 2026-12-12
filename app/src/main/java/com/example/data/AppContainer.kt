@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.data.port.ShortcutPort
+import com.example.data.port.GigRequestPort
 import android.content.Context
 import com.example.alarms.DepartureAlarmScheduler
 import com.example.data.local.ActivityFinanceStore
@@ -14,6 +16,7 @@ import com.example.data.port.ActivityRepository
 import com.example.data.port.AuthRepository
 import com.example.data.port.BankAccountRepository
 import com.example.data.port.BrandProfilePort
+import com.example.data.port.FixedSeriesPromptPort
 import com.example.data.port.ConnectivityPort
 import com.example.data.port.DepartureAlarmPort
 import com.example.data.port.GroqAiPort
@@ -102,6 +105,10 @@ class AppContainer(context: Context) {
     val privacyPreferencesPort: PrivacyPreferencesPort = sessionDataStore
 
     val brandProfilePort: BrandProfilePort = sessionDataStore
+    val gigRequestPort: GigRequestPort = sessionDataStore
+    val shortcutPort: ShortcutPort = sessionDataStore
+
+    val fixedSeriesPromptPort: FixedSeriesPromptPort = sessionDataStore
 
     val accountDeletionPort: AccountDeletionPort = SupabaseAccountDeletionRepository(
         httpClient = supabaseHttpClient,
@@ -123,12 +130,16 @@ class AppContainer(context: Context) {
 
     val widgetSyncPort: WidgetSyncPort = object : WidgetSyncPort {
         override fun updateNextGigWidget(
+            settings: com.example.domain.model.LabSettings,
+            routes: Map<String, com.example.domain.model.CachedActivityRoute>,
+            timings: Map<String, com.example.domain.model.ActivityTimelineOverride>,
             activities: List<Activity>,
             departures: Map<String, ScheduledDeparture>,
             today: LocalDate,
             venueDisplay: (String) -> String,
             supplierDisplay: (String) -> String,
         ) {
+            com.example.journey.WidgetAgenda.save(appContext, activities, settings, routes, timings, departures, today, venueDisplay, supplierDisplay)
             val snapshot = NextGigWidgetStore.computeSnapshot(
                 activities = activities,
                 scheduledDepartures = departures,
@@ -140,7 +151,11 @@ class AppContainer(context: Context) {
             NextGigWidgetStore.saveAndRefresh(appContext, snapshot)
         }
 
+        override fun clearJourneyHistory(owner: String) = com.example.journey.JourneyStore.clear(appContext, owner)
+
         override fun clearNextGigWidget() {
+            com.example.journey.WidgetAgenda.clear(appContext)
+            appContext.stopService(android.content.Intent(appContext, com.example.journey.TripLocationService::class.java))
             NextGigWidgetStore.clearAndRefresh(appContext)
         }
     }
