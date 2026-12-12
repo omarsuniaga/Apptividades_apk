@@ -1090,4 +1090,46 @@
     <string name="crm_reco_reason_low">El %1$d%% de sus ingresos es de temporada alta. Ofrécele fechas en temporada baja.</string>
     <string name="crm_reco_reason_low_month">El %1$d%% de sus ingresos es de temporada alta. Ofrécele fechas en temporada baja, por ejemplo %2$s.</string>
     <string name="crm_reco_reason_prospect">Lo agregaste como prospecto y aún no lo contactas.</string>
+    <!-- Huecos en la agenda -->
+    <string name="channel_agenda_gaps_name">Huecos en la agenda</string>
+    <string name="channel_agenda_gaps_desc">Aviso semanal de fines de semana libres para ofrecer a tus hoteles.</string>
+    <string name="notif_agenda_gaps_title">Huecos en tu agenda</string>
+    <plurals name="notif_agenda_gaps_body">
+        <item quantity="one">Tienes %1$d fin de semana con huecos; el primero es el %2$s. Ofrécelo a tus hoteles.</item>
+        <item quantity="other">Tienes %1$d fines de semana con huecos; el primero es el %2$s. Ofrécelos a tus hoteles.</item>
+    </plurals>
+    <string name="nav_agenda_gaps">Huecos en la agenda</string>
+    <string name="gaps_title">Huecos en la agenda</string>
+    <string name="gaps_summary_title">Próximas %1$d semanas</string>
+    <string name="gaps_summary_weekends">%1$d fines de semana con huecos</string>
+    <string name="gaps_summary_days">%1$d días libres (vie, sáb y dom)</string>
+    <string name="gaps_summary_full">%1$d fines de semana completos libres</string>
+    <string name="gaps_summary_reference">Referencia a tu promedio por toque: %1$s</string>
+    <string name="gaps_not_enough_agenda">Aún hay pocas actividades en tu agenda para sacar conclusiones: cada fin de semana parecería un hueco.</string>
+    <string name="gaps_empty_title">Sin huecos en este período</string>
+    <string name="gaps_empty_body">Todos los fines de semana de las próximas semanas están ocupados. ¡Buen trabajo!</string>
+    <string name="gaps_weekend_title">%1$s – %2$s</string>
+    <string name="gaps_day_free">Libre</string>
+    <string name="gaps_day_booked">Ocupado</string>
+    <string name="gaps_level_high">Temporada alta</string>
+    <string name="gaps_level_medium">Temporada media</string>
+    <string name="gaps_level_low">Temporada baja</string>
+    <string name="gaps_reference_line">Si lo llenas, a tu promedio: %1$s</string>
+    <string name="gaps_offer_to">Ofrécelo a</string>
+    <string name="gaps_no_hotels">No hay hoteles que sugerir ahora. Agrega prospectos en el CRM o espera a que pase el período de descanso de los que ya contactaste.</string>
+    <string name="gaps_reason_worked">Contrató en %1$s el año pasado (%2$s)</string>
+    <string name="gaps_reason_dormant">Hace tiempo que no tocas ahí</string>
+    <string name="gaps_reason_active">Trabajas con ellos actualmente</string>
+    <string name="gaps_reason_prospect">Prospecto que quieres conquistar</string>
+    <string name="gaps_reason_inactive">Trabajaron contigo hace más de un año</string>
+    <string name="gaps_action_whatsapp">WhatsApp</string>
+    <string name="gaps_action_contacted">Ya lo contacté</string>
+    <string name="gaps_open_crm">Abrir CRM</string>
+    <string name="gaps_note_offered">Le ofrecí %1$s.</string>
+    <string name="gaps_alert_title">Huecos en tu agenda</string>
+    <plurals name="gaps_alert_body">
+        <item quantity="one">Tienes %1$d fin de semana con huecos en las próximas 4 semanas. El primero: %2$s.</item>
+        <item quantity="other">Tienes %1$d fines de semana con huecos en las próximas 4 semanas. El primero: %2$s.</item>
+    </plurals>
+    <string name="gaps_alert_cta">Ver huecos</string>
 </resources>

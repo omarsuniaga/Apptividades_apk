@@ -1,5 +1,6 @@
 package com.example.alarms
 
+import com.example.domain.rules.AgendaGapCalculator
 import com.example.domain.rules.withTracked
 import com.example.domain.rules.timingOverride
 import com.example.domain.rules.withLearnedDrive
@@ -130,6 +131,9 @@ class DepartureAlarmScheduler(
         NotificationHelper.ensureChannels(context)
         ensurePeriodicSyncScheduled()
         sessionDataStore.saveDailyOverdueSummary(overdueSummaryText)
+        sessionDataStore.saveAgendaGapSnapshot(
+            AgendaGapCalculator.snapshot(activities, ZonedDateTime.now(SANTO_DOMINGO_ZONE).toLocalDate()),
+        )
 
         val nowZoned = ZonedDateTime.now(SANTO_DOMINGO_ZONE)
         val nowMillis = nowZoned.toInstant().toEpochMilli()

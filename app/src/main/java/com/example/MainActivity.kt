@@ -119,7 +119,13 @@ import com.example.ui.screens.CrmScreen
 import com.example.ui.screens.HotelSeasonScreen
 import com.example.domain.rules.HotelSeasonCalculator
 import com.example.domain.rules.HotelSeasonCsvExporter
+import com.example.domain.rules.AgendaGapCalculator
+import com.example.domain.rules.AgendaGapOffers
+import com.example.domain.rules.AgendaGapText
+import com.example.domain.rules.CrmContactChannel
+import com.example.domain.rules.CrmMessageBuilder
 import com.example.domain.rules.CrmRecommendationEngine
+import com.example.ui.screens.AgendaGapsScreen
 import com.example.domain.rules.HotelCrmCalculator
 import com.example.domain.rules.WhatsAppReminderBuilder
 import com.example.ui.screens.QuoteFunnelScreen
@@ -148,6 +154,7 @@ const val ROUTE_QUOTE_CREATOR = "quote_creator"
 const val ROUTE_QUOTE_FUNNEL = "quote_funnel"
 const val ROUTE_CRM = "crm"
 const val ROUTE_HOTEL_SEASON = "hotel_season"
+const val ROUTE_AGENDA_GAPS = "agenda_gaps"
 const val ROUTE_AI_ANALYTICS = "ai_analytics"
 const val ROUTE_GIG_REQUESTS = "gig_requests"
 
@@ -676,6 +683,8 @@ private fun ApptividadesSignedInShell(
                 navController.navigate(ROUTE_QUOTE_FUNNEL)
             } else if (link.openTab == ROUTE_CRM) {
                 navController.navigate(ROUTE_CRM)
+            } else if (link.openTab == ROUTE_AGENDA_GAPS) {
+                navController.navigate(ROUTE_AGENDA_GAPS)
             }
             onConsumeDeepLink()
             return@LaunchedEffect
@@ -727,8 +736,13 @@ private fun ApptividadesSignedInShell(
                     .padding(innerPadding),
             ) {
                 composable(ROUTE_INICIO) {
+                    val agendaGapAlert = remember(dataState.activities, dataState.today) {
+                        AgendaGapCalculator.alert(dataState.activities, dataState.today)
+                    }
                     InicioScreen(
                         state = dataState,
+                        gapAlert = agendaGapAlert,
+                        onOpenAgendaGaps = { navController.navigate(ROUTE_AGENDA_GAPS) },
                         userDisplayName = userDisplayName,
                         onOpenCobros = { navigateToTab(MainTab.COBROS) },
                         onOpenAgenda = { navigateToTab(MainTab.AGENDA) },
@@ -1089,6 +1103,84 @@ private fun ApptividadesSignedInShell(
                                     hotelSeasonReport,
                                     context.getString(R.string.hotelseason_no_place),
                                 ),
+                            )
+                        },
+                        onOpenCrm = { navController.navigate(ROUTE_CRM) },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
+                    )
+                }
+
+                composable(ROUTE_AGENDA_GAPS) {
+                    val gapSeasonReport = remember(
+                        dataState.activities,
+                        dataState.today,
+                        dataState.settings.defaultCurrency,
+                        dataState.privacyPreferences.convertMixedCurrencies,
+                        dataState.privacyPreferences.defaultUsdToDopRate,
+                        dataState.activityFinancialRecords,
+                    ) {
+                        HotelSeasonCalculator.build(
+                            activities = dataState.activities,
+                            today = dataState.today,
+                            defaultCurrency = dataState.settings.defaultCurrency,
+                            convertMixedCurrencies = dataState.privacyPreferences.convertMixedCurrencies,
+                            defaultUsdToDopRate = dataState.privacyPreferences.defaultUsdToDopRate,
+                            financialRecords = dataState.activityFinancialRecords,
+                        )
+                    }
+                    val gapReport = remember(dataState.activities, dataState.today, gapSeasonReport) {
+                        AgendaGapCalculator.build(dataState.activities, dataState.today, seasonReport = gapSeasonReport)
+                    }
+                    val gapAccounts = remember(
+                        dataState.activities,
+                        dataState.suppliers,
+                        savedQuotes,
+                        crmProfiles,
+                        crmContacts,
+                        dataState.today,
+                    ) {
+                        HotelCrmCalculator.buildAccounts(
+                            activities = dataState.activities,
+                            suppliers = dataState.suppliers,
+                            quotes = savedQuotes,
+                            profiles = crmProfiles,
+                            contacts = crmContacts,
+                            today = dataState.today,
+                        )
+                    }
+                    val gapSuggestions = remember(gapReport, gapAccounts, gapSeasonReport, dataState.activities, dataState.today) {
+                        gapReport.weekends.associate { weekend ->
+                            weekend.friday to AgendaGapOffers.suggestHotels(
+                                weekend = weekend,
+                                accounts = gapAccounts,
+                                seasonReport = gapSeasonReport,
+                                activities = dataState.activities,
+                                today = dataState.today,
+                            )
+                        }
+                    }
+                    AgendaGapsScreen(
+                        report = gapReport,
+                        suggestions = gapSuggestions,
+                        onBack = { navController.popBackStack() },
+                        onSendWhatsApp = { account, weekend ->
+                            val message = CrmMessageBuilder.buildGapOffer(account, weekend)
+                            if (!openWhatsApp(context, account.phone, message)) {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(context.getString(R.string.crm_whatsapp_no_phone))
+                                }
+                            }
+                        },
+                        onMarkContacted = { account, weekend ->
+                            crmViewModel.logContact(
+                                account = account,
+                                channel = CrmContactChannel.WHATSAPP,
+                                note = context.getString(
+                                    R.string.gaps_note_offered,
+                                    AgendaGapText.describeFreeDays(weekend.freeDays, weekend.isFullyFree),
+                                ),
+                                date = dataState.today,
+                                next = dataState.today.plusDays(7),
                             )
                         },
                         onOpenCrm = { navController.navigate(ROUTE_CRM) },

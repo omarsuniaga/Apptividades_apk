@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import com.example.data.port.ShortcutPort
+import com.example.domain.rules.AgendaGapSnapshot
 import com.example.domain.rules.ShortcutPrefs
 import com.example.domain.rules.ShortcutKind
 import com.example.data.port.GigRequestPort
@@ -95,6 +96,7 @@ class SessionDataStore(
         val ACTIVITY_TIMINGS_JSON = stringPreferencesKey("activity_timings_override_json")
         val CONTINGENCY_UNDER_CONTROL_JSON = stringPreferencesKey("contingency_under_control_json")
         val DAILY_OVERDUE_SUMMARY = stringPreferencesKey("daily_overdue_summary")
+        val AGENDA_GAP_SNAPSHOT = stringPreferencesKey("agenda_gap_snapshot")
         val NOTIFIED_DEPARTURE_KEYS_JSON = stringPreferencesKey("notified_departure_keys_json")
         val PRIVACY_SCREEN_SECURE = booleanPreferencesKey("privacy_screen_secure")
         val PRIVACY_RESOLVE_EXTERNAL_IP = booleanPreferencesKey("privacy_resolve_external_ip")
@@ -180,6 +182,7 @@ class SessionDataStore(
             prefs.remove(Keys.ACTIVITY_TIMINGS_JSON)
             prefs.remove(Keys.CONTINGENCY_UNDER_CONTROL_JSON)
             prefs.remove(Keys.DAILY_OVERDUE_SUMMARY)
+            prefs.remove(Keys.AGENDA_GAP_SNAPSHOT)
             prefs.remove(Keys.NOTIFIED_DEPARTURE_KEYS_JSON)
         }
     }
@@ -577,6 +580,17 @@ class SessionDataStore(
 
     suspend fun loadDailyOverdueSummary(): String? =
         context.apptividadesDataStore.data.first()[Keys.DAILY_OVERDUE_SUMMARY]
+
+    /** Light copy of the free-weekend picture, refreshed on every sync, read by the Monday notification. */
+    suspend fun saveAgendaGapSnapshot(snapshot: AgendaGapSnapshot?) {
+        context.apptividadesDataStore.edit { prefs ->
+            if (snapshot == null) prefs.remove(Keys.AGENDA_GAP_SNAPSHOT)
+            else prefs[Keys.AGENDA_GAP_SNAPSHOT] = snapshot.encode()
+        }
+    }
+
+    suspend fun loadAgendaGapSnapshot(): AgendaGapSnapshot? =
+        AgendaGapSnapshot.decode(context.apptividadesDataStore.data.first()[Keys.AGENDA_GAP_SNAPSHOT])
 
     fun observeContingencyUnderControlIds(): Flow<Set<String>> =
         context.apptividadesDataStore.data.map { prefs ->
