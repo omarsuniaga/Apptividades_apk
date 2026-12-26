@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LockReset
@@ -144,6 +145,7 @@ fun SettingsScreen(
     onPickHomeOnMap: () -> Unit = {},
     onOpenBankAccounts: () -> Unit = {},
     onOpenLoginHistory: () -> Unit = {},
+    onOpenGigHealth: () -> Unit = {},
     onChangePassword: (newPassword: String, confirmPassword: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
     screenPrivacyEnabled: Boolean = false,
     resolveExternalIpInHistory: Boolean = false,
@@ -1518,6 +1520,27 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.settings_change_password_button),
+                                color = colors.ink,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenGigHealth,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_gig_health_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FavoriteBorder,
+                                contentDescription = null,
+                                tint = colors.ink,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.health_title),
                                 color = colors.ink,
                                 fontWeight = FontWeight.SemiBold,
                             )

@@ -96,6 +96,7 @@ import com.example.ui.screens.BrandProfileScreen
 import com.example.ui.screens.CobrosScreen
 import com.example.ui.screens.GroqAnalyticsScreen
 import com.example.ui.screens.InicioScreen
+import com.example.ui.screens.GigHealthScreen
 import com.example.ui.screens.LoginHistoryScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.QuoteCreatorScreen
@@ -149,6 +150,7 @@ const val ROUTE_SETTINGS = "settings"
 const val ROUTE_REPORTS = "reports"
 const val ROUTE_BANK_ACCOUNTS = "bank_accounts"
 const val ROUTE_LOGIN_HISTORY = "login_history"
+const val ROUTE_GIG_HEALTH = "gig_health"
 const val ROUTE_BRAND_PROFILE = "brand_profile"
 const val ROUTE_QUOTE_CREATOR = "quote_creator"
 const val ROUTE_QUOTE_FUNNEL = "quote_funnel"
@@ -941,6 +943,7 @@ private fun ApptividadesSignedInShell(
                         onPickHomeOnMap = { showHomeMapPicker = true },
                         onOpenBankAccounts = { navController.navigate(ROUTE_BANK_ACCOUNTS) },
                         onOpenLoginHistory = { navController.navigate(ROUTE_LOGIN_HISTORY) },
+                        onOpenGigHealth = { navController.navigate(ROUTE_GIG_HEALTH) },
                         onChangePassword = viewModel::changePassword,
                         screenPrivacyEnabled = dataState.privacyPreferences.screenPrivacyEnabled,
                         resolveExternalIpInHistory = dataState.privacyPreferences.resolveExternalIpInHistory,
@@ -1340,6 +1343,15 @@ private fun ApptividadesSignedInShell(
                         onSetDefault = viewModel::setDefaultBankAccount,
                         onDeleteAccount = viewModel::deleteBankAccount,
                     )
+                }
+
+                composable(ROUTE_GIG_HEALTH) {
+                    val gigs = remember(dataState.activities, dataState.activityTimings, dataState.settings) {
+                        com.example.journey.HealthGigs.recent(
+                            context, dataState.activities, dataState.activityTimings, dataState.settings,
+                        )
+                    }
+                    GigHealthScreen(gigs = gigs, onBack = { navController.popBackStack() })
                 }
 
                 composable(ROUTE_LOGIN_HISTORY) {
