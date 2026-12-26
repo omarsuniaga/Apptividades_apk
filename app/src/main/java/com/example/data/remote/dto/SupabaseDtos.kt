@@ -105,6 +105,25 @@ data class TripDto(
     @Json(name = "marked_at") val markedAt: String,
 )
 
+@JsonClass(generateAdapter = true)
+data class ShowMinutesDto(
+    @Json(name = "activity_id") val activityId: String,
+    @Json(name = "owner_id") val ownerId: String,
+    @Json(name = "show_minutes") val showMinutes: Int?,
+)
+
+@JsonClass(generateAdapter = true)
+data class MeasuredWalkDto(
+    @Json(name = "walk_started_at") val startedAt: String,
+    @Json(name = "walk_ended_at") val endedAt: String,
+    @Json(name = "lab_activities") val activity: WalkVenueDto,
+)
+
+@JsonClass(generateAdapter = true)
+data class WalkVenueDto(
+    @Json(name = "venue_name") val venueName: String,
+)
+
 /**
  * Contract 2.1 insert payload:
  * - Always sends owner_id

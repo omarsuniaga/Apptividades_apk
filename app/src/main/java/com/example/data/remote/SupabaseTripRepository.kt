@@ -2,7 +2,10 @@ package com.example.data.remote
 
 import com.example.data.port.AuthRepository
 import com.example.data.port.TripRepository
+import com.example.data.remote.dto.MeasuredWalkDto
+import com.example.data.remote.dto.ShowMinutesDto
 import com.example.data.remote.dto.TripDto
+import com.example.journey.MeasuredWalk
 import com.example.journey.TripMarks
 import com.squareup.moshi.Types
 import java.time.Instant
@@ -19,6 +22,11 @@ class SupabaseTripRepository(
 
     // A corrected mark is sent as null, so nulls must travel
     private val upsertAdapter = httpClient.moshi.adapter(TripDto::class.java).serializeNulls()
+
+    private val showMinutesAdapter = httpClient.moshi.adapter(ShowMinutesDto::class.java).serializeNulls()
+    private val walksAdapter = httpClient.moshi.adapter<List<MeasuredWalkDto>>(
+        Types.newParameterizedType(List::class.java, MeasuredWalkDto::class.java),
+    )
 
     override suspend fun save(ownerId: String, marks: TripMarks): Result<Unit> {
         val url = httpClient.baseUrl.newBuilder()
@@ -61,6 +69,41 @@ class SupabaseTripRepository(
             listAdapter.fromJson(response.body).orEmpty().map { dto ->
                 TripMarks(dto.activityId, millis(dto.departedAt), millis(dto.arrivedAt),
                     millis(dto.showEndAt), millis(dto.markedAt))
+            }
+        }
+    }
+
+    override suspend fun saveShowMinutes(ownerId: String, activityId: String, minutes: Int?): Result<Unit> {
+        val url = httpClient.baseUrl.newBuilder()
+            .addPathSegments("rest/v1/lab_gig_timings")
+            .addQueryParameter("on_conflict", "activity_id")
+            .build()
+        return httpClient.executeAuthenticated(
+            authRepository = authRepository,
+            method = "POST",
+            url = url,
+            // Only this column travels, so the walk written by the watch is kept
+            jsonBody = showMinutesAdapter.toJson(ShowMinutesDto(activityId, ownerId, minutes)),
+            extraHeaders = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal"),
+        ).map { }
+    }
+
+    override suspend fun walks(ownerId: String): Result<List<MeasuredWalk>> {
+        val url = httpClient.baseUrl.newBuilder()
+            .addPathSegments("rest/v1/lab_gig_timings")
+            .addQueryParameter("select", "walk_started_at,walk_ended_at,lab_activities!inner(venue_name)")
+            .addQueryParameter("owner_id", "eq.$ownerId")
+            .addQueryParameter("walk_ended_at", "not.is.null")
+            .addQueryParameter("order", "walk_ended_at.desc")
+            .addQueryParameter("limit", "200")
+            .build()
+        return httpClient.executeAuthenticated(
+            authRepository = authRepository,
+            method = "GET",
+            url = url,
+        ).mapCatching { response ->
+            walksAdapter.fromJson(response.body).orEmpty().map { dto ->
+                MeasuredWalk(dto.activity.venueName, millis(dto.startedAt), millis(dto.endedAt))
             }
         }
     }

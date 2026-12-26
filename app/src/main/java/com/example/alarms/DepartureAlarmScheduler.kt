@@ -106,6 +106,7 @@ class DepartureAlarmScheduler(
 
     override suspend fun saveActivityTimingOverride(activityId: String, override: ActivityTimelineOverride?) {
         sessionDataStore.saveActivityTimingOverride(activityId, override)
+        com.example.journey.TripSync.request(context)
     }
 
     override fun canScheduleExactAlarms(): Boolean {

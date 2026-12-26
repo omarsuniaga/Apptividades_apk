@@ -50,7 +50,7 @@ object TripSync {
             if (JourneyStore.merge(app, owner, marks)) changed = true
         }
         if (changed) EndAlerts.schedule(app)
-        complete
+        GigTimingSync.run(app, owner, repository) && complete
     }
 
     /** For alarm receivers: waits a little for the watch's marks, never long enough to delay the notice. */
