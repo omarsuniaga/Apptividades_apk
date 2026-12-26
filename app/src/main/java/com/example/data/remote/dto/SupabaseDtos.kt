@@ -94,6 +94,17 @@ data class ActivityDto(
     @Json(name = "melodyflow_id") val melodyflowId: String? = null,
 )
 
+@JsonClass(generateAdapter = true)
+data class TripDto(
+    @Json(name = "activity_id") val activityId: String,
+    @Json(name = "owner_id") val ownerId: String,
+    @Json(name = "departed_at") val departedAt: String? = null,
+    @Json(name = "arrived_at") val arrivedAt: String? = null,
+    @Json(name = "show_end_at") val showEndAt: String? = null,
+    val source: String,
+    @Json(name = "marked_at") val markedAt: String,
+)
+
 /**
  * Contract 2.1 insert payload:
  * - Always sends owner_id

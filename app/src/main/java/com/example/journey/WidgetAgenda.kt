@@ -32,7 +32,11 @@ internal object WidgetAgenda {
     private val adapter = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
         .adapter<List<GigPlan>>(Types.newParameterizedType(List::class.java, GigPlan::class.java))
     private fun prefs(c: Context) = c.getSharedPreferences("widget_agenda_v1", Context.MODE_PRIVATE)
-    fun clear(c: Context) { prefs(c).edit().clear().apply() }
+    fun clear(c: Context) {
+        prefs(c).edit().clear().apply()
+        EndAlerts.schedule(c)
+    }
+    fun savedPlans(c: Context): List<GigPlan> = prefs(c).getString("plans", null)?.let { adapter.fromJson(it) }.orEmpty()
 
     fun save(c: Context, activities: List<Activity>, settings: LabSettings,
              routes: Map<String, CachedActivityRoute>, timings: Map<String, ActivityTimelineOverride>,
@@ -56,10 +60,11 @@ internal object WidgetAgenda {
                 NextGigWidgetStore.snapshotFor(a, today, departures[a.id]).departureLabel)
         }
         prefs(c).edit().putString("plans", adapter.toJson(plans)).apply()
+        EndAlerts.schedule(c)
     }
 
     fun frame(c: Context, now: LocalDateTime): WidgetFrame? {
-        val plans = prefs(c).getString("plans", null)?.let { adapter.fromJson(it) }.orEmpty()
+        val plans = savedPlans(c)
             .filter { LocalDate.parse(it.date) >= now.toLocalDate() }
         val byId = plans.associateBy { it.id }
         val activities = plans.map { it.activity() }

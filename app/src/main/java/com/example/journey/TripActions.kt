@@ -15,6 +15,7 @@ object TripActions {
     fun mark(c: Context, owner: String, id: String, route: String, destination: String,
              lat: Double?, lon: Double?, arrive: Boolean) {
         if (!JourneyStore.mark(c, owner, id, route, arrive)) return
+        TripSync.request(c)
         val service = Intent(c, TripLocationService::class.java)
         if (arrive) {
             if (TripLocationService.trackingId == id) c.stopService(service)

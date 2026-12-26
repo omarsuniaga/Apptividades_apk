@@ -170,6 +170,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var appContainer: AppContainer
     private val _pendingDeepLink = MutableStateFlow<NotificationDeepLink?>(null)
 
+    override fun onStart() {
+        super.onStart()
+        // Brings the trips marked on the watch
+        com.example.journey.TripSync.request(applicationContext)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         appContainer = AppContainer.getInstance(applicationContext)

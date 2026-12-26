@@ -84,10 +84,62 @@ object JourneyStore {
         } else {
             data.put("start", now).put("route", route)
         }
+        data.put("marked", maxOf(now, data.optLong("marked") + 1)).put("dirty", true)
         editor.putString(key, data.toString()).apply()
         if (arrive) {
             NotificationHelper.cancelTripNotifications(context, id)
             completed.value = owner to id
+        }
+        changed(context)
+        return true
+    }
+
+    private fun marks(id: String, data: JSONObject) = TripMarks(id, data.optLong("start"), data.optLong("end"),
+        data.optLong("showEnd"), data.optLong("marked"))
+
+    /** End time chosen on the watch, or 0 to use the planned duration. */
+    fun showEnd(context: Context, owner: String, id: String): Long =
+        prefs(context, owner).getString("trip:$id", null)?.let { JSONObject(it).optLong("showEnd") } ?: 0L
+
+    /** Marks made here that the server does not have yet. */
+    @Synchronized
+    fun unsent(context: Context, owner: String): List<TripMarks> =
+        prefs(context, owner).all.mapNotNull { (key, value) ->
+            val data = (value as? String)?.takeIf { key.startsWith("trip:") }?.let(::JSONObject)
+            data?.takeIf { it.optBoolean("dirty") }?.let { marks(key.removePrefix("trip:"), it) }
+        }
+
+    @Synchronized
+    fun sent(context: Context, owner: String, id: String, marked: Long) {
+        val prefs = prefs(context, owner)
+        val data = prefs.getString("trip:$id", null)?.let(::JSONObject) ?: return
+        // A newer mark made while sending still has to go
+        if (data.optLong("marked") != marked) return
+        data.put("dirty", false)
+        prefs.edit().putString("trip:$id", data.toString()).apply()
+    }
+
+    /** Applies a mark made on the watch. Returns false when this phone already has the same or a newer one. */
+    @Synchronized
+    fun merge(context: Context, owner: String, remote: TripMarks): Boolean {
+        val prefs = prefs(context, owner)
+        val key = "trip:${remote.activityId}"
+        val data = prefs.getString(key, null)?.let(::JSONObject) ?: JSONObject()
+        if (remote.marked <= data.optLong("marked")) return false
+        val arrivedNow = remote.end > 0 && data.optLong("end") == 0L
+        if (remote.start == 0L) {
+            // "Aún no salgo": forget the measured trip as well
+            listOf("route", "initialDistance", "progress", "near", "fix").forEach(data::remove)
+        }
+        data.put("start", remote.start).put("end", remote.end).put("showEnd", remote.showEnd)
+            .put("marked", remote.marked).put("dirty", false)
+        prefs.edit().putString(key, data.toString()).apply()
+        if (arrivedNow) {
+            NotificationHelper.cancelTripNotifications(context, remote.activityId)
+            if (TripLocationService.trackingId == remote.activityId) {
+                context.stopService(android.content.Intent(context, TripLocationService::class.java))
+            }
+            completed.value = owner to remote.activityId
         }
         changed(context)
         return true

@@ -179,6 +179,8 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
                     .toInstant()
                     .toEpochMilli()
                 if (eventStartMillis <= nowMillis) return@launch
+                // "Ya salí" may have been marked on the watch
+                com.example.journey.TripSync.runBriefly(context)
 
                 if (alarmType == DepartureAlarmScheduler.ALARM_TYPE_CONTINGENCY ||
                     alarmType == DepartureAlarmScheduler.ALARM_TYPE_CONTINGENCY_FINAL
@@ -255,6 +257,7 @@ class BootAndTimeChangeReceiver : BroadcastReceiver() {
             try {
                 val container = AppContainer.getInstance(context.applicationContext)
                 container.departureAlarmPort.rescheduleAllFromStorage()
+                com.example.journey.EndAlerts.schedule(context)
             } finally {
                 pendingResult.finish()
             }

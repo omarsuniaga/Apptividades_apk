@@ -26,6 +26,7 @@ import com.example.data.port.OfflineCachePort
 import com.example.data.port.PrivacyPreferencesPort
 import com.example.data.port.SettingsRepository
 import com.example.data.port.SupplierRepository
+import com.example.data.port.TripRepository
 import com.example.data.port.VenueRepository
 import com.example.data.port.WidgetSyncPort
 import com.example.data.remote.GroqApiService
@@ -39,6 +40,7 @@ import com.example.data.remote.SupabaseBankAccountRepository
 import com.example.data.remote.SupabaseHttpClient
 import com.example.data.remote.SupabaseSettingsRepository
 import com.example.data.remote.SupabaseSupplierRepository
+import com.example.data.remote.SupabaseTripRepository
 import com.example.data.remote.SupabaseVenueRepository
 import com.example.domain.model.Activity
 import com.example.domain.model.SANTO_DOMINGO_ZONE
@@ -87,6 +89,11 @@ class AppContainer(context: Context) {
     )
 
     val venueRepository: VenueRepository = SupabaseVenueRepository(
+        httpClient = supabaseHttpClient,
+        authRepository = authRepository,
+    )
+
+    val tripRepository: TripRepository = SupabaseTripRepository(
         httpClient = supabaseHttpClient,
         authRepository = authRepository,
     )
